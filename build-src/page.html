@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<title>콩콩펫 구름탑</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#7cc6f2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="콩콩펫 구름탑">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<script src="https://games.nexalab.app/playtime.js" charset="utf-8" defer></script>
+<style>
+/*
+VOICE: 구름 위로 솟은 장난감 블록 탑, 친구와 누가 먼저 꼭대기에 닿나 겨루는 신나는 소풍
+IDEA: 블록 인형이 된 콩콩펫 친구가 탑 바깥 발판을 빙글빙글 뛰어올라요. 컴퓨터 친구도 같이 올라요
+COLOUR and TYPE: 하늘 파랑 #7cc6f2, 크림 카드 #fff8ec, 진한 갈색 글씨 #3b2414, 강조 분홍 #ff6f9f / 둥근 시스템 글꼴
+LAYOUT: 화면 전체가 3D 세상. 왼쪽 아래 조이스틱, 오른쪽 아래 점프, 위에 층·시간, 왼쪽에 높이 막대
+*/
+:root{--sky:#7cc6f2;--ink:#3b2414;--soft:#7a5a40;--card:#fff8ec;--pk:#ff6f9f;--fr:#4aa3dc}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--sky);color:var(--ink);font:17px/1.35 "Jua","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none;overscroll-behavior:none}
+button{font:inherit;color:var(--ink);cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:3px solid #3b7bd9;outline-offset:2px}
+#cv{position:fixed;inset:0;display:block;width:100%;height:100%;touch-action:none}
+.hud{position:fixed;z-index:4;pointer-events:none;display:none}
+.playing .hud{display:flex}
+#top{top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);gap:8px;align-items:center}
+.chip{background:rgba(255,248,236,.92);border:3px solid var(--fr);border-radius:999px;padding:3px 14px;font-size:20px;white-space:nowrap}
+#bar{left:max(10px,env(safe-area-inset-left));top:50%;transform:translateY(-50%);width:16px;height:min(46vh,280px);border-radius:10px;background:rgba(255,248,236,.7);border:3px solid #fff}
+#bar i{position:absolute;left:-1px;width:12px;height:3px;background:#fff}
+#bar b{position:absolute;left:50%;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;border:3px solid #fff;transition:top .2s}
+#bar span{position:absolute;top:-30px;left:50%;transform:translateX(-50%);font-size:20px}
+#msg{top:28%;left:0;right:0;justify-content:center;font-size:clamp(28px,7vmin,48px);color:#fff;-webkit-text-stroke:1.5px #2c6fa0;text-shadow:0 3px 0 #2c6fa0;opacity:0;transition:opacity .3s;text-align:center}
+#msg.on{opacity:1}
+#bPause{position:fixed;z-index:5;top:max(8px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));width:46px;height:46px;border-radius:50%;border:3px solid #fff;background:rgba(59,36,20,.4);color:#fff;font-size:20px;padding:0;display:none;align-items:center;justify-content:center}
+.playing #bPause{display:flex}
+#bJump{position:fixed;z-index:5;right:max(22px,env(safe-area-inset-right));bottom:max(22px,env(safe-area-inset-bottom));width:min(110px,24vmin);height:min(110px,24vmin);border-radius:50%;border:4px solid #fff;background:rgba(255,111,159,.85);color:#fff;font-size:min(26px,6vmin);display:none;align-items:center;justify-content:center;box-shadow:0 5px 0 #c94d7a;touch-action:none}
+.playing.touch #bJump{display:flex}
+#bJump.dn{transform:translateY(4px);box-shadow:0 1px 0 #c94d7a}
+#stick{position:fixed;z-index:4;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;background:rgba(255,255,255,.25);border:3px solid rgba(255,255,255,.8);pointer-events:none;display:none}
+#stick i{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:rgba(255,255,255,.9)}
+#stickHint{position:fixed;z-index:3;left:max(40px,env(safe-area-inset-left));bottom:max(40px,env(safe-area-inset-bottom));width:110px;height:110px;border-radius:50%;border:3px dashed rgba(255,255,255,.7);display:none;align-items:center;justify-content:center;color:#fff;font-size:15px;text-align:center;pointer-events:none;text-shadow:0 1px 2px rgba(0,0,0,.4)}
+.playing.touch #stickHint{display:flex}
+.playing.touch.moved #stickHint{display:none}
+#keys{position:fixed;z-index:3;bottom:10px;left:50%;transform:translateX(-50%);color:#fff;font-size:15px;text-shadow:0 1px 2px rgba(0,0,0,.5);pointer-events:none;display:none;white-space:nowrap}
+.playing:not(.touch) #keys{display:block}
+.ov{position:fixed;inset:0;z-index:10;display:none;align-items:center;justify-content:center;padding:max(10px,env(safe-area-inset-top)) 12px max(10px,env(safe-area-inset-bottom));background:rgba(30,70,110,.45)}
+.ov.on{display:flex}
+.ov.full{background:linear-gradient(170deg,#9fd8f7,#e6f6ff 60%,#fff4d6)}
+.card{background:var(--card);border:5px solid var(--fr);border-radius:28px;padding:14px 16px;width:min(520px,100%);max-height:100%;overflow:auto;text-align:center;display:flex;flex-direction:column;gap:10px;touch-action:pan-y}
+h1{margin:0;font-size:clamp(34px,8vmin,54px);color:#fff;-webkit-text-stroke:2px var(--fr);text-shadow:0 4px 0 var(--fr);font-weight:normal;line-height:1.1}
+h2{margin:0;font-size:28px;font-weight:normal;color:var(--fr)}
+p{margin:0;color:var(--soft)}
+.pets{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.pet{word-break:keep-all;border:3px solid #e6d6c0;border-radius:18px;background:#fff;padding:4px 2px 6px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:15px}
+.pet canvas{width:100%;max-width:96px;aspect-ratio:1}
+.pet[aria-pressed=true]{border-color:var(--pk);background:#ffeef4;box-shadow:0 3px 0 var(--pk)}
+.big{border:0;border-radius:999px;padding:12px 20px;font-size:24px;background:var(--pk);color:#fff;box-shadow:0 5px 0 #c94d7a}
+.big:active{transform:translateY(3px);box-shadow:0 2px 0 #c94d7a}
+.sub{border:3px solid var(--fr);border-radius:999px;padding:8px 16px;font-size:19px;background:#fff}
+.row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.rank{display:flex;flex-direction:column;gap:6px}
+.rank div{display:flex;align-items:center;gap:10px;background:#fff;border:3px solid #e6d6c0;border-radius:16px;padding:6px 12px;font-size:20px}
+.rank div.me{border-color:var(--pk);background:#ffeef4}
+.rank b{font-weight:normal;font-size:26px;width:40px}
+.rank em{font-style:normal;margin-left:auto;color:var(--soft)}
+.best{font-size:18px;color:var(--soft)}
+.help{font-size:15px;color:var(--soft);line-height:1.5}
+@media (max-height:430px){.card{padding:8px 12px;gap:6px}h1{font-size:30px}.pet canvas{max-width:64px}.big{padding:8px 18px;font-size:20px}}
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="게임 화면"></canvas>
+<div class="hud" id="top"><span class="chip" id="hFloor">1층</span><span class="chip" id="hTime">0.0초</span></div>
+<div class="hud" id="bar"><span>⭐</span><i style="top:33.3%"></i><i style="top:66.6%"></i><b id="dBot"></b><b id="dMe"></b></div>
+<div class="hud" id="msg"></div>
+<div id="stick"><i></i></div>
+<div id="stickHint">여기를 끌어서<br>움직여요</div>
+<div id="keys">WASD·방향키 이동 · 스페이스 점프 · 마우스로 끌거나 Q/E로 카메라 돌리기</div>
+<button id="bPause" aria-label="잠깐 멈춤">⏸</button>
+<button id="bJump" aria-label="점프">점프</button>
+
+<div class="ov full on" id="ovTitle"><div class="card">
+ <h1>콩콩펫 구름탑</h1>
+ <p>구름 위 블록 탑을 빙글빙글 뛰어올라요!<br>컴퓨터 친구보다 먼저 꼭대기 별에 닿아 볼까요?</p>
+ <div class="pets" id="pets"></div>
+ <button class="big" id="bStart">출발!</button>
+ <div class="best" id="tBest"></div>
+ <div class="help">폰·태블릿: 왼쪽을 끌면 이동, 오른쪽을 끌면 카메라, 점프 단추로 점프<br>PC: WASD·방향키 이동, 스페이스 점프, 마우스 끌기·Q/E 카메라</div>
+</div></div>
+
+<div class="ov" id="ovPause"><div class="card">
+ <h2>잠깐 쉬는 중</h2>
+ <button class="big" id="bResume">계속하기</button>
+ <div class="row"><button class="sub" id="bRetry">처음부터</button><button class="sub" id="bHome">처음 화면</button><button class="sub" id="bSnd">소리 켜짐</button></div>
+</div></div>
+
+<div class="ov" id="ovEnd"><div class="card">
+ <h2 id="eTitle">꼭대기 도착!</h2>
+ <div class="rank" id="eRank"></div>
+ <div class="best" id="eBest"></div>
+ <div class="row"><button class="big" id="bAgain">한 번 더</button><button class="sub" id="bHome2">처음 화면</button></div>
+</div></div>
+
+<script>
+/*@@GAME@@*/
+</script>
+</body>
+</html>

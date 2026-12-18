@@ -1,0 +1,17 @@
+{
+  "name": "콩콩펫 구름탑",
+  "short_name": "콩콩펫 구름탑",
+  "description": "블록 인형이 된 콩콩펫런 친구들이 구름 위 탑을 빙글빙글 뛰어오르는 3D 점프 게임",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#9fd8f7",
+  "theme_color": "#7cc6f2",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
