@@ -32,7 +32,7 @@ button:focus-visible{outline:3px solid #3b7bd9;outline-offset:2px}
 .chip{background:rgba(255,248,236,.92);border:3px solid var(--fr);border-radius:999px;padding:3px 14px;font-size:20px;white-space:nowrap}
 #bar{left:max(10px,env(safe-area-inset-left));top:50%;transform:translateY(-50%);width:16px;height:min(56vh,340px);border-radius:10px;background:rgba(255,248,236,.7);border:3px solid #fff}
 #bar i{position:absolute;left:-1px;width:12px;height:3px;background:#fff}
-#bar b{position:absolute;left:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;border:2px solid #fff;transition:top .2s}
+#bar b{position:absolute;left:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid #fff;transition:top .2s}
 #bar b.me{width:26px;height:26px;margin:-13px 0 0 -13px;border-width:3px}
 #bar span{position:absolute;top:-30px;left:50%;transform:translateX(-50%);font-size:20px}
 #msg{top:28%;left:0;right:0;justify-content:center;font-size:clamp(28px,7vmin,48px);color:#fff;-webkit-text-stroke:1.5px #2c6fa0;text-shadow:0 3px 0 #2c6fa0;opacity:0;transition:opacity .3s;text-align:center}
@@ -72,12 +72,30 @@ p{margin:0;color:var(--soft)}
 .rank em{font-style:normal;margin-left:auto;color:var(--soft)}
 .best{font-size:18px;color:var(--soft)}
 .help{font-size:15px;color:var(--soft);line-height:1.5}
+.pets{grid-template-columns:repeat(4,1fr)}
+#bStart{flex:1 1 180px}
+#bWard small{color:var(--fr)}
+.wtop{display:flex;align-items:center;justify-content:center;gap:14px}
+#wPrev{width:min(150px,30vmin);height:min(150px,30vmin);background:#e6f6ff;border-radius:20px}
+.wg{display:flex;flex-direction:column;font-size:30px;color:var(--ink)}
+.wg b{font-weight:normal}.wg small{font-size:14px;color:var(--soft)}
+#wTabs .sub[aria-pressed=true]{background:var(--fr);color:#fff}
+.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
+.item{border:3px solid #e6d6c0;border-radius:16px;background:#fff;padding:6px 4px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:15px;word-break:keep-all}
+.item .ic{font-size:30px;line-height:1.1}
+.item .sw{width:30px;height:30px;border-radius:8px;border:2px solid #e6d6c0}
+.item em{font-style:normal;font-size:14px;color:var(--fr)}
+.item.on{border-color:var(--pk);background:#ffeef4}
+.item.poor{opacity:.55}
+.rank div{padding:3px 10px;font-size:17px}
+.rank small{font-size:13px;color:var(--soft)}
+@media (max-width:520px){.chip{font-size:15px;padding:2px 9px;border-width:2px}#top{gap:5px;transform:translateX(calc(-50% - 22px))}}
 @media (max-height:430px){.card{padding:8px 12px;gap:6px}h1{font-size:30px}.pet canvas{max-width:64px}.big{padding:8px 18px;font-size:20px}}
 </style>
 </head>
 <body>
 <canvas id="cv" aria-label="게임 화면"></canvas>
-<div class="hud" id="top"><span class="chip" id="hFloor">1층</span><span class="chip" id="hTime">0.0초</span></div>
+<div class="hud" id="top"><span class="chip" id="hFloor">1층</span><span class="chip" id="hTime">0.0초</span><span class="chip" id="hGem">💎 0</span></div>
 <div class="hud" id="bar"><span>⭐</span></div>
 <div class="hud" id="msg"></div>
 <div id="stick"><i></i></div>
@@ -88,9 +106,10 @@ p{margin:0;color:var(--soft)}
 
 <div class="ov full on" id="ovTitle"><div class="card">
  <h1>콩콩펫 구름탑</h1>
- <p>구름 위 10층 탑을 빙글빙글 뛰어올라요!<br>컴퓨터 친구 3명보다 먼저 꼭대기 별에 닿아 볼까요?</p>
+ <p>구름 위 10층 탑을 빙글빙글 뛰어올라요!<br>컴퓨터 친구 10명보다 먼저 꼭대기 별에 닿아 볼까요?</p>
  <div class="pets" id="pets"></div>
- <button class="big" id="bStart">출발!</button>
+ <div class="row"><button class="big" id="bStart">출발!</button><button class="sub" id="bWard">👕 옷장</button></div>
+ <p class="help">탑 곳곳의 💎 보석과 ⭐ 큰 별을 모아 옷장에서 꾸며요</p>
  <div class="best" id="tBest"></div>
  <div class="help">폰·태블릿: 왼쪽을 끌면 이동, 오른쪽을 끌면 카메라, 점프 단추로 점프<br>PC: WASD·방향키 이동, 스페이스 점프, 마우스 끌기·Q/E 카메라</div>
 </div></div>
@@ -101,9 +120,19 @@ p{margin:0;color:var(--soft)}
  <div class="row"><button class="sub" id="bRetry">처음부터</button><button class="sub" id="bHome">처음 화면</button><button class="sub" id="bSnd">소리 켜짐</button></div>
 </div></div>
 
+<div class="ov full" id="ovWard"><div class="card">
+ <h2>옷장</h2>
+ <div class="wtop"><canvas id="wPrev" width="220" height="220"></canvas><div class="wg">💎 <b id="wGems">0</b><small>보석은 탑에서 모아요</small></div></div>
+ <div class="row" id="wTabs"></div>
+ <div class="items" id="wItems"></div>
+ <div class="best" id="wMsg"></div>
+ <button class="big" id="bWardOk">다 했어요</button>
+</div></div>
+
 <div class="ov" id="ovEnd"><div class="card">
  <h2 id="eTitle">꼭대기 도착!</h2>
  <div class="rank" id="eRank"></div>
+ <div class="best" id="eGems"></div>
  <div class="best" id="eBest"></div>
  <div class="row"><button class="big" id="bAgain">한 번 더</button><button class="sub" id="bHome2">처음 화면</button></div>
 </div></div>
