@@ -30,9 +30,10 @@ button:focus-visible{outline:3px solid #3b7bd9;outline-offset:2px}
 .playing .hud{display:flex}
 #top{top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);gap:8px;align-items:center}
 .chip{background:rgba(255,248,236,.92);border:3px solid var(--fr);border-radius:999px;padding:3px 14px;font-size:20px;white-space:nowrap}
-#bar{left:max(10px,env(safe-area-inset-left));top:50%;transform:translateY(-50%);width:16px;height:min(46vh,280px);border-radius:10px;background:rgba(255,248,236,.7);border:3px solid #fff}
+#bar{left:max(10px,env(safe-area-inset-left));top:50%;transform:translateY(-50%);width:16px;height:min(56vh,340px);border-radius:10px;background:rgba(255,248,236,.7);border:3px solid #fff}
 #bar i{position:absolute;left:-1px;width:12px;height:3px;background:#fff}
-#bar b{position:absolute;left:50%;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;border:3px solid #fff;transition:top .2s}
+#bar b{position:absolute;left:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;border:2px solid #fff;transition:top .2s}
+#bar b.me{width:26px;height:26px;margin:-13px 0 0 -13px;border-width:3px}
 #bar span{position:absolute;top:-30px;left:50%;transform:translateX(-50%);font-size:20px}
 #msg{top:28%;left:0;right:0;justify-content:center;font-size:clamp(28px,7vmin,48px);color:#fff;-webkit-text-stroke:1.5px #2c6fa0;text-shadow:0 3px 0 #2c6fa0;opacity:0;transition:opacity .3s;text-align:center}
 #msg.on{opacity:1}
@@ -66,7 +67,8 @@ p{margin:0;color:var(--soft)}
 .rank{display:flex;flex-direction:column;gap:6px}
 .rank div{display:flex;align-items:center;gap:10px;background:#fff;border:3px solid #e6d6c0;border-radius:16px;padding:6px 12px;font-size:20px}
 .rank div.me{border-color:var(--pk);background:#ffeef4}
-.rank b{font-weight:normal;font-size:26px;width:40px}
+.rank b{font-weight:normal;font-size:24px;width:44px;white-space:nowrap}
+.rank i{flex:none}
 .rank em{font-style:normal;margin-left:auto;color:var(--soft)}
 .best{font-size:18px;color:var(--soft)}
 .help{font-size:15px;color:var(--soft);line-height:1.5}
@@ -76,7 +78,7 @@ p{margin:0;color:var(--soft)}
 <body>
 <canvas id="cv" aria-label="게임 화면"></canvas>
 <div class="hud" id="top"><span class="chip" id="hFloor">1층</span><span class="chip" id="hTime">0.0초</span></div>
-<div class="hud" id="bar"><span>⭐</span><i style="top:33.3%"></i><i style="top:66.6%"></i><b id="dBot"></b><b id="dMe"></b></div>
+<div class="hud" id="bar"><span>⭐</span></div>
 <div class="hud" id="msg"></div>
 <div id="stick"><i></i></div>
 <div id="stickHint">여기를 끌어서<br>움직여요</div>
@@ -86,7 +88,7 @@ p{margin:0;color:var(--soft)}
 
 <div class="ov full on" id="ovTitle"><div class="card">
  <h1>콩콩펫 구름탑</h1>
- <p>구름 위 블록 탑을 빙글빙글 뛰어올라요!<br>컴퓨터 친구보다 먼저 꼭대기 별에 닿아 볼까요?</p>
+ <p>구름 위 10층 탑을 빙글빙글 뛰어올라요!<br>컴퓨터 친구 3명보다 먼저 꼭대기 별에 닿아 볼까요?</p>
  <div class="pets" id="pets"></div>
  <button class="big" id="bStart">출발!</button>
  <div class="best" id="tBest"></div>

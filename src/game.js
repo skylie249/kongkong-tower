@@ -5,8 +5,8 @@ import {
   MeshLambertMaterial, MeshBasicMaterial, Raycaster, Vector3, SRGBColorSpace
 } from 'three';
 
-const GAME_VER = '1.0';
-const SAVE_KEY = 'kongTower.save', SAVE_V = 1;
+const GAME_VER = '1.1';
+const SAVE_KEY = 'kongTower.save', SAVE_V = 2;
 
 // ---------- 저장 (버전 관리) ----------
 function loadSave() {
@@ -15,7 +15,10 @@ function loadSave() {
   const def = { v: SAVE_V, pet: 'crested', best: 0, clears: 0, wins: 0, snd: 1 };
   if (!s || typeof s !== 'object') return def;
   // 앞으로 저장 형식이 바뀌면 여기서 옛 저장을 새 형식으로 옮김 (MIGRATE[옛 v](s))
-  const MIGRATE = {};
+  const MIGRATE = {
+    // v1(3층 탑) → v2(10층 탑): 탑 높이가 바뀌어 최고 기록만 새로 잼. 친구 선택·1등 횟수·소리는 그대로
+    1: o => Object.assign({}, o, { v: 2, best: 0, best3: o.best || 0, note: o.best ? 1 : 0 }),
+  };
   while (s.v < SAVE_V && MIGRATE[s.v]) s = MIGRATE[s.v](s);
   const o = Object.assign({}, def, s, { v: SAVE_V });
   if (!PETS[o.pet]) o.pet = 'crested';
@@ -24,14 +27,15 @@ function loadSave() {
 }
 function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} }
 
-// ---------- 친구들 (블록 인형) ----------
+// ---------- 친구들 (사람 몸 + 콩콩펫 얼굴) ----------
 const PETS = {
-  crested: { n: '크레스티드 게코', b: 0xf29a4a, d: 0xc9692a, l: 0xffd99c, kind: 'gecko' },
-  leopard: { n: '레오파드 게코', b: 0xf5cf4c, d: 0x3b2a1a, l: 0xfff3c8, kind: 'gecko', spots: 1 },
-  cat: { n: '치즈 고양이', b: 0xf5b26b, d: 0xd9853a, l: 0xfff3e2, kind: 'cat' },
-  dog: { n: '진돗개', b: 0xe0b07a, d: 0x9c6536, l: 0xfff4e6, kind: 'dog' },
+  crested: { n: '크레스티드 게코', b: 0xf29a4a, d: 0xc9692a, l: 0xffd99c, kind: 'gecko', shirt: 0xff7fa8, pants: 0x4a6fa5, ui: '#ff6f9f' },
+  leopard: { n: '레오파드 게코', b: 0xf5cf4c, d: 0x3b2a1a, l: 0xfff3c8, kind: 'gecko', spots: 1, shirt: 0x5fa8ff, pants: 0x3b4f7a, ui: '#4f9dff' },
+  cat: { n: '치즈 고양이', b: 0xf5b26b, d: 0xd9853a, l: 0xfff3e2, kind: 'cat', shirt: 0x7fd47c, pants: 0x6b5a8f, ui: '#3fae6a' },
+  dog: { n: '진돗개', b: 0xe0b07a, d: 0x9c6536, l: 0xfff4e6, kind: 'dog', shirt: 0xb48cff, pants: 0x4a4a5a, ui: '#9b6cf0' },
 };
 const PET_IDS = Object.keys(PETS);
+const SKIN = 0xffd9b8, SHOE = 0xffffff, SOLE = 0x8a6a50;
 const matCache = {};
 function mat(c) { return matCache[c] || (matCache[c] = new MeshLambertMaterial({ color: c })); }
 function box(w, h, d, c, x, y, z, parent) {
@@ -42,60 +46,65 @@ function makePet(id) {
   const P = PETS[id], g = new Group(), body = new Group();
   g.add(body);
   const legL = new Group(), legR = new Group(), armL = new Group(), armR = new Group(), head = new Group();
-  legL.position.set(-0.17, 0.42, 0); legR.position.set(0.17, 0.42, 0);
-  box(0.24, 0.42, 0.28, P.d, 0, -0.21, 0, legL); box(0.24, 0.42, 0.28, P.d, 0, -0.21, 0, legR);
-  body.add(legL, legR);
-  box(0.62, 0.5, 0.42, P.b, 0, 0.66, 0, body);
-  box(0.42, 0.36, 0.05, P.l, 0, 0.64, 0.22, body);
-  armL.position.set(-0.4, 0.86, 0); armR.position.set(0.4, 0.86, 0);
-  box(0.18, 0.4, 0.22, P.b, 0, -0.18, 0, armL); box(0.18, 0.4, 0.22, P.b, 0, -0.18, 0, armR);
-  body.add(armL, armR);
-  head.position.set(0, 0.92, 0); body.add(head);
-  const H = P.kind === 'gecko' ? 0.62 : 0.66;
-  box(0.86, H, 0.72, P.b, 0, H / 2, 0, head);
-  // 얼굴
-  const ey = H * 0.55, ez = 0.365;
+  // 다리: 바지 + 운동화
+  for (const [lg, sx] of [[legL, -1], [legR, 1]]) {
+    lg.position.set(sx * 0.15, 0.62, 0);
+    box(0.26, 0.5, 0.28, P.pants, 0, -0.25, 0, lg);
+    box(0.28, 0.12, 0.36, SHOE, 0, -0.56, 0.04, lg);
+    box(0.29, 0.04, 0.37, SOLE, 0, -0.61, 0.04, lg);
+    body.add(lg);
+  }
+  // 몸통: 티셔츠 + 바지 허리
+  box(0.6, 0.18, 0.32, P.pants, 0, 0.7, 0, body);
+  box(0.62, 0.52, 0.34, P.shirt, 0, 1.04, 0, body);
+  box(0.22, 0.22, 0.02, lighten(P.shirt), 0, 1.06, 0.18, body); // 가슴 무늬
+  box(0.1, 0.1, 0.02, P.b, 0, 1.06, 0.195, body);
+  // 팔: 소매 + 손
+  for (const [am, sx] of [[armL, -1], [armR, 1]]) {
+    am.position.set(sx * 0.41, 1.26, 0);
+    box(0.2, 0.26, 0.24, P.shirt, 0, -0.1, 0, am);
+    box(0.17, 0.26, 0.2, SKIN, 0, -0.35, 0, am);
+    body.add(am);
+  }
+  // 머리: 콩콩펫 얼굴
+  head.position.set(0, 1.3, 0); body.add(head);
+  const H = P.kind === 'gecko' ? 0.6 : 0.64;
+  box(0.82, H, 0.7, P.b, 0, H / 2, 0, head);
+  const ey = H * 0.55, ez = 0.355;
   for (const sx of [-1, 1]) {
-    box(0.17, 0.2, 0.03, 0x2b1a10, sx * 0.21, ey, ez, head);
-    box(0.06, 0.06, 0.03, 0xffffff, sx * 0.21 + 0.04, ey + 0.05, ez + 0.01, head);
-    box(0.13, 0.07, 0.02, 0xff8fa0, sx * 0.31, ey - 0.17, ez, head);
+    box(0.17, 0.2, 0.03, 0x2b1a10, sx * 0.2, ey, ez, head);
+    box(0.06, 0.06, 0.03, 0xffffff, sx * 0.2 + 0.04, ey + 0.05, ez + 0.01, head);
+    box(0.13, 0.07, 0.02, 0xff8fa0, sx * 0.3, ey - 0.17, ez, head);
   }
   box(0.12, 0.04, 0.02, 0x5a3020, 0, ey - 0.16, ez + 0.005, head);
-  const tail = new Group(); tail.position.set(0, 0.5, -0.2); body.add(tail);
   if (P.kind === 'gecko') {
-    box(0.26, 0.22, 0.5, P.b, 0, -0.05, -0.25, tail);
-    box(0.18, 0.16, 0.4, P.b, 0, -0.12, -0.65, tail);
-    box(0.12, 0.12, 0.3, P.d, 0, -0.16, -0.95, tail);
-    if (id === 'crested') for (let i = 0; i < 4; i++) box(0.08, 0.1, 0.1, P.d, (i % 2 ? 1 : -1) * 0.28, H + 0.04, 0.2 - i * 0.16, head);
-    if (P.spots) for (const [x, y, z] of [[-0.2, 0.5, 0.3], [0.25, 0.4, 0.37], [0, 0.63, -0.1], [0.3, 0.63, 0.1], [-0.3, 0.63, -0.2]]) box(0.09, 0.03, 0.09, P.d, x, y, z, head);
-    box(0.5, 0.1, 0.05, P.l, 0, 0.09, ez, head); // 웃는 입가 밝은 부분
+    box(0.5, 0.1, 0.05, P.l, 0, 0.09, ez, head);
+    if (id === 'crested') for (let i = 0; i < 4; i++) box(0.08, 0.1, 0.1, P.d, (i % 2 ? 1 : -1) * 0.27, H + 0.04, 0.2 - i * 0.16, head);
+    if (P.spots) for (const [x, y, z] of [[-0.2, 0.5, 0.3], [0.25, 0.4, 0.36], [0, 0.61, -0.1], [0.3, 0.61, 0.1], [-0.3, 0.61, -0.2]]) box(0.09, 0.03, 0.09, P.d, x, y, z, head);
   } else if (P.kind === 'cat') {
     for (const sx of [-1, 1]) {
-      const e = box(0.24, 0.24, 0.12, P.b, sx * 0.27, H + 0.04, 0.05, head); e.rotation.z = Math.PI / 4;
-      const i2 = box(0.12, 0.12, 0.02, 0xffb0b8, sx * 0.27, H + 0.03, 0.115, head); i2.rotation.z = Math.PI / 4;
+      const e = box(0.24, 0.24, 0.12, P.b, sx * 0.26, H + 0.04, 0.05, head); e.rotation.z = Math.PI / 4;
+      const i2 = box(0.12, 0.12, 0.02, 0xffb0b8, sx * 0.26, H + 0.03, 0.115, head); i2.rotation.z = Math.PI / 4;
     }
     for (const x of [-0.18, 0, 0.18]) box(0.08, 0.02, 0.3, P.d, x, H + 0.005, -0.1, head);
-    box(0.12, 0.45, 0.12, P.b, 0, 0.15, -0.08, tail).rotation.x = -0.4;
-    box(0.12, 0.25, 0.12, P.d, 0, 0.42, -0.22, tail);
   } else {
-    for (const sx of [-1, 1]) { const e = box(0.14, 0.36, 0.22, P.d, sx * 0.47, H - 0.18, 0, head); e.rotation.z = sx * 0.15; }
+    for (const sx of [-1, 1]) { const e = box(0.14, 0.36, 0.22, P.d, sx * 0.45, H - 0.18, 0, head); e.rotation.z = sx * 0.15; }
     box(0.34, 0.2, 0.14, P.l, 0, ey - 0.15, ez + 0.05, head);
     box(0.1, 0.07, 0.04, 0x2b1a10, 0, ey - 0.08, ez + 0.12, head);
-    box(0.12, 0.3, 0.12, P.b, 0, 0.12, -0.05, tail).rotation.x = -0.7;
   }
-  g.userData = { legL, legR, armL, armR, head, body, tail };
+  g.userData = { legL, legR, armL, armR, head, body };
   return g;
 }
 function animPet(g, t, speed, air) {
-  const u = g.userData, sw = air ? 0.6 : Math.sin(t * 12) * Math.min(1, speed / 4) * 0.8;
-  u.legL.rotation.x = air ? -0.5 : sw; u.legR.rotation.x = air ? 0.3 : -sw;
-  u.armL.rotation.x = air ? -2.4 : -sw; u.armR.rotation.x = air ? -2.4 : sw;
-  u.body.position.y = air ? 0 : Math.abs(Math.sin(t * 12)) * Math.min(1, speed / 4) * 0.06;
-  u.tail.rotation.y = Math.sin(t * 6) * 0.3;
+  const u = g.userData, k = Math.min(1, speed / 4), sw = air ? 0.6 : Math.sin(t * 11) * k * 0.9;
+  u.legL.rotation.x = air ? -0.6 : sw; u.legR.rotation.x = air ? 0.35 : -sw;
+  u.armL.rotation.x = air ? -2.6 : -sw * 0.9; u.armR.rotation.x = air ? -2.6 : sw * 0.9;
+  u.body.position.y = air ? 0 : Math.abs(Math.sin(t * 11)) * k * 0.06;
+  u.head.rotation.z = air ? 0 : Math.sin(t * 5.5) * k * 0.05;
 }
 
 // ---------- 세상 ----------
-const FLOOR_Y = [0, 10, 20, 30];
+const NF = 10, FLOOR_Y = Array.from({ length: NF + 1 }, (_, i) => i * 10);
 const FR = 6.5, PR_RING = 9.5, PILLAR = 2.2;
 const cols = [];          // 충돌체
 const solids = [];        // 카메라가 피할 메시
@@ -145,54 +154,59 @@ function buildWorld() {
     }
   }
   // 구름
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 34; i++) {
     const a = rnd() * Math.PI * 2, r = 22 + rnd() * 30, cl = new Group();
-    cl.position.set(Math.cos(a) * r, 6 + rnd() * 34, Math.sin(a) * r);
+    cl.position.set(Math.cos(a) * r, 6 + rnd() * 100, Math.sin(a) * r);
     for (let k = 0; k < 4; k++) box(2 + rnd() * 2.5, 1 + rnd(), 2 + rnd() * 2, 0xffffff, (k - 1.5) * 1.6, rnd() * 0.6, rnd() * 1.2, cl);
     scene.add(cl);
   }
-  const floorCol = [0x9fe3c9, 0xc9b6ff, 0xffc79f, 0xffe27a];
-  const pillarCol = [0xf3e3c8, 0xe9ddff, 0xffe6d2];
+  const floorCol = [0, 0x9fe3c9, 0xc9b6ff, 0xffc79f, 0xa8dcff, 0xffb3c9, 0xd7f08a, 0xffd59a, 0xb8c4ff, 0xf7b8ff, 0xffe27a];
+  const pillarCol = [0xf3e3c8, 0xe9ddff, 0xffe6d2, 0xdff1ff, 0xffe3ec, 0xeef8d6, 0xfff0dc, 0xe5e9ff, 0xfbe5ff, 0xfff6cc];
   // 층 바닥 + 기둥
-  for (let f = 1; f <= 3; f++) {
-    const c = addCyl(0, FLOOR_Y[f], 0, f === 3 ? 7 : FR, 0.6, floorCol[f], { floor: f, seg: 40 });
-    if (f === 3) goal = c;
+  for (let f = 1; f <= NF; f++) {
+    const c = addCyl(0, FLOOR_Y[f], 0, f === NF ? 7 : FR, 0.6, floorCol[f], { floor: f, seg: 40 });
+    if (f === NF) goal = c;
   }
-  for (let f = 0; f < 3; f++) {
-    const p = addCyl(0, FLOOR_Y[f + 1] - 0.6, 0, PILLAR, 10 - 0.6, pillarCol[f], { seg: 20, pillar: 1 });
-    // 창문
+  for (let f = 0; f < NF; f++) {
+    addCyl(0, FLOOR_Y[f + 1] - 0.6, 0, PILLAR, 10 - 0.6, pillarCol[f], { seg: 20, pillar: 1 });
     for (let k = 0; k < 6; k++) {
-      const a = k / 6 * Math.PI * 2, w = box(0.7, 1.1, 0.1, 0x6e8fb8, Math.sin(a) * (PILLAR + 0.01), FLOOR_Y[f] + 5, Math.cos(a) * (PILLAR + 0.01), scene);
+      const a = k / 6 * Math.PI * 2 + f * 0.5, w = box(0.7, 1.1, 0.1, 0x6e8fb8, Math.sin(a) * (PILLAR + 0.01), FLOOR_Y[f] + 5, Math.cos(a) * (PILLAR + 0.01), scene);
       w.rotation.y = a;
     }
   }
   // 꼭대기 별
-  const star = new Group(); star.position.set(0, 30, 0);
+  const star = new Group(); star.position.set(0, FLOOR_Y[NF], 0);
   box(0.3, 2.2, 0.3, 0xffffff, 0, 1.1, 0, star);
   const s1 = box(1.4, 1.4, 0.3, 0xffd23f, 0, 3, 0, star); s1.rotation.z = Math.PI / 4;
-  const s2 = box(1.4, 1.4, 0.3, 0xffd23f, 0, 3, 0, star); s2.rotation.z = 0;
+  box(1.4, 1.4, 0.3, 0xffd23f, 0, 3, 0, star);
   scene.add(star); goal.star = star;
-  // 깃발(층마다 체크포인트)
-  for (let f = 1; f <= 2; f++) {
+  // 층마다 체크포인트 깃발 + 층 번호 블록
+  for (let f = 1; f < NF; f++) {
     const fl = new Group(); fl.position.set(0, FLOOR_Y[f], 0);
     const a = spiralStart(f) + Math.PI * 0.5;
     fl.position.x = Math.cos(a) * 4.6; fl.position.z = Math.sin(a) * 4.6;
     box(0.12, 2, 0.12, 0xffffff, 0, 1, 0, fl); box(0.9, 0.55, 0.05, 0xff6f9f, 0.48, 1.7, 0, fl);
     scene.add(fl);
   }
-  // 발판: 층마다 바깥을 빙글빙글
-  const padCol = [0x7fd0f5, 0x8fb5ff, 0xff9fc0];
-  for (let f = 0; f < 3; f++) {
-    const n = 9, arc = [3.0, 3.3, 3.1][f], dA = arc / PR_RING, a0 = spiralStart(f + 1) - (n + 0.3) * dA;
+  // 발판: 층마다 바깥을 빙글빙글. 층마다 섞이는 발판 종류
+  //  s 고정, m 앞뒤로 움직임, u 위아래, t 옆으로 미끄러짐, v 사라짐, x 작은 발판
+  const PLAN = [
+    'sssssssss', 'sssxsssxs', 'smsmsmsms', 'svsvsvsvs', 'sustsusts',
+    'smvsmvsus', 'xsxsxsxsx', 'stvtsvtst', 'mvumvumvs', 'xvmxvtuvs'];
+  const ARC = [3.0, 3.2, 3.3, 3.1, 3.2, 3.3, 3.0, 3.2, 3.3, 3.3];
+  const COL = { s: null, m: 0x5d8dff, u: 0x47c8c0, t: 0xffa24c, v: 0xff8fb8, x: 0xb3e98a };
+  const sCol = [[0x7fd0f5, 0xffe27a, 0xa8e6a1], [0xffe27a, 0xa8e6a1], [0xa8e6a1], [0xb3e98a], [0xffe27a], [0xa8e6a1], [0x7fd0f5], [0xffe27a], [0xa8e6a1], [0x7fd0f5]];
+  for (let f = 0; f < NF; f++) {
+    const plan = PLAN[f], n = plan.length, dA = ARC[f] / PR_RING, a0 = spiralStart(f + 1) - (n + 0.3) * dA;
     const list = [];
     for (let i = 0; i < n; i++) {
-      const a = a0 + i * dA, y = FLOOR_Y[f] + 1 + i * (9 / n) + 0.1;
-      let r = 1.15, color = padCol[0], opt = { pad: 1, floorOf: f };
-      if (f === 1 && i % 3 === 1) { opt.move = { ax: 0, ay: 0, rad: 1.3, w: 1.3 + i * 0.07, ph: i }; color = 0x5d8dff; }
-      if (f === 1 && i === 7) { opt.move = { ax: 0, ay: 0.9, rad: 0, w: 1.1, ph: 0 }; color = 0x5d8dff; }
-      if (f === 2 && i % 2 === 1) { opt.vanish = 1; color = 0xff8fb8; }
-      if (f === 2 && i % 2 === 0) color = 0xb3e98a;
-      if (f === 0) color = [0x7fd0f5, 0xffe27a, 0xa8e6a1][i % 3];
+      const k = plan[i], a = a0 + i * dA, y = FLOOR_Y[f] + 1 + i * (9 / n) + 0.1;
+      const r = k === 'x' ? 0.85 : 1.15, opt = { pad: 1, floorOf: f, kind: k };
+      if (k === 'm') opt.move = { rad: 1.3, ay: 0, ang: 0, w: 1.2 + i * 0.07, ph: i };
+      if (k === 'u') opt.move = { rad: 0, ay: 0.9, ang: 0, w: 1.1, ph: i };
+      if (k === 't') opt.move = { rad: 0, ay: 0, ang: 0.09, w: 1.3, ph: i * 1.7 };
+      if (k === 'v') opt.vanish = 1;
+      const color = COL[k] || sCol[f][i % sCol[f].length];
       const c = addCyl(Math.cos(a) * PR_RING, y, Math.sin(a) * PR_RING, r, 0.5, color, opt);
       c.ang = a; c.baseY = y;
       if (opt.move) movers.push(c);
@@ -210,7 +224,7 @@ function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Ma
 function updateWorld(t, dt) {
   for (const c of movers) {
     const m = c.move, s = Math.sin(t * m.w + m.ph);
-    const r = PR_RING + s * m.rad, nx = Math.cos(c.ang) * r, nz = Math.sin(c.ang) * r, ny = c.baseY + s * m.ay;
+    const r = PR_RING + s * m.rad, an = c.ang + s * m.ang, nx = Math.cos(an) * r, nz = Math.sin(an) * r, ny = c.baseY + s * m.ay;
     c.dx = nx - c.x; c.dz = nz - c.z; c.dy = ny - c.y1;
     c.x = nx; c.z = nz; c.y1 = ny; c.y0 = ny - 0.5;
     c.mesh.position.set(nx, ny - 0.25, nz);
@@ -229,7 +243,7 @@ function updateWorld(t, dt) {
 function stepOn(c) { if (c && c.vanish && c.state === 0) { c.state = 1; c.vt = 0.9; sfx('shake'); } }
 
 // ---------- 물리 (원기둥 몸통 vs 원기둥 발판) ----------
-const G = 26, JUMP_V = 9.6, RUN = 6.2, BR = 0.36, BH = 1.55, COYOTE = 0.12, BUFFER = 0.13;
+const G = 26, JUMP_V = 9.6, RUN = 6.2, BR = 0.36, BH = 1.8, COYOTE = 0.12, BUFFER = 0.13;
 function makeBody(x, y, z) {
   return { x, y, z, vx: 0, vy: 0, vz: 0, ground: null, lastGround: null, air: 0, face: 0, fall: 0 };
 }
@@ -308,18 +322,20 @@ function sfx(k) {
 const S = loadSave();
 const $ = id => document.getElementById(id);
 let state = 'title', T = 0, runT = 0;
-let me = null, bot = null;
+let me = null, bots = [], all = [];
 const shadowMat = new MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false });
 const shadowGeo = new CircleGeometry(0.45, 20);
 
-function makeRunner(pet, isBot) {
+function makeRunner(pet, isBot, idx) {
   const mesh = makePet(pet); scene.add(mesh);
   const sh = new Mesh(shadowGeo, shadowMat); sh.rotation.x = -Math.PI / 2; scene.add(sh);
-  const a = spiralStart(0) + (isBot ? -0.25 : 0.25), r = 6.5;
+  const a = spiralStart(0) + SLOT[idx], r = 6.5;
   const b = makeBody(Math.cos(a) * r, 0, Math.sin(a) * r);
-  return { pet, isBot, mesh, sh, b, check: 0, finish: 0, floor: 0, coy: 0, buf: 0, held: false, anim: 0, wp: 0, think: 0, mistake: 0, name: isBot ? '컴퓨터 ' + PETS[pet].n : '나' };
+  return { pet, isBot, mesh, sh, b, check: 0, finish: 0, floor: 0, coy: 0, buf: 0, held: false, anim: 0, wp: 0, think: 0, mistake: 0, name: isBot ? '컴퓨터 ' + PETS[pet].n : '나', idx };
 }
-function clearRunners() { for (const r of [me, bot]) if (r) { scene.remove(r.mesh); scene.remove(r.sh); } }
+const SLOT = [0.3, 0.1, -0.1, -0.3];
+const BOT_SKILL = [[0.93, 0.07], [0.87, 0.12], [0.81, 0.18]]; // 속도, 실수 확률
+function clearRunners() { for (const r of all) if (r) { scene.remove(r.mesh); scene.remove(r.sh); } }
 function resetWorld() {
   for (const c of vanishers) { c.state = 0; c.on = true; c.mesh.visible = true; c.mesh.material.opacity = 1; c.mesh.position.x = c.x; }
 }
@@ -327,12 +343,13 @@ function resetWorld() {
 function startGame() {
   clearRunners(); resetWorld();
   const others = PET_IDS.filter(p => p !== S.pet);
-  me = makeRunner(S.pet, false);
-  bot = makeRunner(others[(Math.random() * others.length) | 0], true);
+  me = makeRunner(S.pet, false, 0);
+  others.sort(() => Math.random() - 0.5);
+  bots = others.map((pet, i) => { const r = makeRunner(pet, true, i + 1); r.speed = BOT_SKILL[i][0] + Math.random() * 0.03; r.bad = BOT_SKILL[i][1]; r.wps = buildWaypoints(); return r; });
+  all = [me, ...bots];
   const p0 = PADS[0][0];
-  for (const r of [me, bot]) r.b.face = Math.atan2(p0.x - r.b.x, p0.z - r.b.z);
-  bot.speed = 0.86 + Math.random() * 0.06;
-  bot.wps = buildWaypoints();
+  for (const r of all) r.b.face = Math.atan2(p0.x - r.b.x, p0.z - r.b.z);
+  makeDots();
   camYaw = me.b.face + Math.PI; camPitch = 0.38; camDist = 8; camCur = 8;
   runT = 0; state = 'count'; countT = 3.2;
   document.body.classList.add('playing');
@@ -344,7 +361,7 @@ let countT = 0;
 // ---------- 봇 경로 (웨이포인트) ----------
 function buildWaypoints() {
   const w = [];
-  for (let f = 0; f < 3; f++) {
+  for (let f = 0; f < NF; f++) {
     const floorC = cols.find(c => f === 0 ? c.ground : c.floor === f);
     const first = PADS[f][0];
     // 층 위를 기둥을 돌아 첫 발판 쪽 끝까지 걸어감
@@ -485,7 +502,7 @@ function updateRunner(r, mx, mz, jumpNow, jumpHold, dt) {
   // 층 도착 (체크포인트)
   if (b.ground && b.ground.floor > r.check) {
     r.check = b.ground.floor;
-    if (r.check === 3) finish(r);
+    if (r.check === NF) finish(r);
     else if (!r.isBot) { sfx('check'); say(r.check + 1 + '층! 깃발 저장', 1.6); }
   }
   // 떨어지면 마지막 층에서 다시
@@ -494,7 +511,7 @@ function updateRunner(r, mx, mz, jumpNow, jumpHold, dt) {
   if (b.y < -10) respawn(r);
 }
 function respawn(r) {
-  const a = spiralStart(r.check) + (r.isBot ? -0.3 : 0.3), rr = r.check === 0 ? 6.5 : 4.4;
+  const a = spiralStart(r.check) + SLOT[r.idx] * (r.check === 0 ? 1 : 1.5), rr = r.check === 0 ? 6.5 : 4.4;
   Object.assign(r.b, { x: Math.cos(a) * rr, z: Math.sin(a) * rr, y: FLOOR_Y[r.check] + 0.5, vx: 0, vy: 0, vz: 0, ground: null });
   if (r.isBot || r.auto) { // 그 층의 웨이포인트부터 다시
     const fc = r.check === 0 ? cols.find(c => c.ground) : cols.find(c => c.floor === r.check);
@@ -504,13 +521,13 @@ function respawn(r) {
 }
 const results = [];
 function finish(r) {
-  r.finish = runT;
-  results.push({ name: r.name, t: runT, me: !r.isBot, pet: r.pet });
+  r.finish = Math.round(runT * 10) / 10;
+  results.push({ name: r.name, t: r.finish, me: !r.isBot, pet: r.pet });
   if (!r.isBot) {
     sfx('goal'); say('꼭대기 도착!', 2);
     const win = results[0].me;
     S.clears++; if (win) S.wins++;
-    const newBest = !S.best || runT < S.best; if (newBest) S.best = +runT.toFixed(2);
+    const newBest = !S.best || r.finish < S.best; if (newBest) S.best = r.finish;
     save();
     state = 'done'; doneT = 2.2; doneBest = newBest;
   } else if (!me.finish) say(r.name + ' 먼저 도착!', 1.8);
@@ -519,9 +536,9 @@ let doneT = 0, doneBest = false;
 function showEnd() {
   document.body.classList.remove('playing');
   const list = results.slice();
-  if (!bot.finish) list.push({ name: bot.name, t: 0, pet: bot.pet, floor: bot.check + 1 });
+  for (const b of bots.filter(b => !b.finish).sort((a, b) => b.b.y - a.b.y)) list.push({ name: b.name, t: 0, pet: b.pet, floor: Math.min(NF, b.check + 1) });
   $('eTitle').textContent = list[0].me ? '1등! 꼭대기 도착!' : '꼭대기 도착!';
-  $('eRank').innerHTML = list.map((x, i) => `<div class="${x.me ? 'me' : ''}"><b>${['🥇', '🥈'][i]}</b>${x.name}${x.me ? ' (' + PETS[x.pet].n + ')' : ''}<em>${x.t ? x.t.toFixed(1) + '초' : x.floor + '층 오르는 중'}</em></div>`).join('');
+  $('eRank').innerHTML = list.map((x, i) => `<div class="${x.me ? 'me' : ''}"><b>${['🥇', '🥈', '🥉', '4등'][i]}</b><i style="width:14px;height:14px;border-radius:50%;background:${PETS[x.pet].ui}"></i>${x.name}${x.me ? ' (' + PETS[x.pet].n + ')' : ''}<em>${x.t ? x.t.toFixed(1) + '초' : x.floor + '층 오르는 중'}</em></div>`).join('');
   $('eBest').textContent = (doneBest ? '새 최고 기록! ' : '') + '최고 기록 ' + S.best.toFixed(1) + '초 · 1등 ' + S.wins + '번';
   $('ovEnd').classList.add('on');
 }
@@ -530,15 +547,18 @@ let msgT = 0;
 function say(t, d) { $('msg').textContent = t; $('msg').classList.add('on'); msgT = d; }
 
 function progress(r) { // 0~1 높이
-  return clamp(r.b.y / 30, 0, 1);
+  return clamp(r.b.y / FLOOR_Y[NF], 0, 1);
+}
+function makeDots() {
+  const bar = $('bar'); bar.querySelectorAll('b,i').forEach(e => e.remove());
+  for (let f = 1; f < NF; f++) { const i = document.createElement('i'); i.style.top = (100 - f / NF * 100) + '%'; bar.append(i); }
+  for (const r of [...bots].reverse().concat(me)) { const d = document.createElement('b'); d.style.background = PETS[r.pet].ui; if (r === me) d.className = 'me'; bar.append(d); r.dot = d; }
 }
 function updateHud() {
   if (!me) return;
-  $('hFloor').textContent = (me.check + 1 > 3 ? 3 : me.check + 1) + '층 / 3층';
+  $('hFloor').textContent = Math.min(NF, me.check + 1) + '층 / ' + NF + '층';
   $('hTime').textContent = runT.toFixed(1) + '초';
-  $('dMe').style.background = '#ff6f9f'; $('dBot').style.background = '#4f9dff';
-  $('dMe').style.top = (100 - progress(me) * 100) + '%';
-  $('dBot').style.top = (100 - progress(bot) * 100) + '%';
+  for (const r of all) r.dot.style.top = (100 - progress(r) * 100) + '%';
 }
 
 const ray = new Raycaster(), v1 = new Vector3(), v2 = new Vector3();
@@ -551,7 +571,7 @@ function updateCamera(dt) {
     const behind = b.face + Math.PI; let d = behind - camYaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
     if (Math.abs(d) < 2.2) camYaw += d * dt * 0.6;
   }
-  v1.set(b.x, b.y + 1.3, b.z);
+  v1.set(b.x, b.y + 1.5, b.z);
   const cp = Math.cos(camPitch);
   v2.set(Math.sin(camYaw) * cp, Math.sin(camPitch), Math.cos(camYaw) * cp);
   ray.set(v1, v2); ray.far = camDist;
@@ -592,23 +612,24 @@ function frame(now) {
         updateWorld(T, STEP);
         const [mx, mz] = state === 'play' ? readMove() : [0, 0];
         const jp = jumpPressT >= 0; jumpPressT = -1;
+        if (window.__autoMe && !me.finish) { me.wps = me.wps || buildWaypoints(); me.speed = 1; me.boost = 1; me.bad = 0; const [ax, az, aj] = botThink(me, STEP); me.auto = true; updateRunner(me, ax, az, aj, true, STEP); }
+        else updateRunner(me, mx, mz, jp && state === 'play', jumpHeld, STEP);
         // 봇: 뒤처지면 살짝 빨라지고, 너무 앞서면 느려짐
-        const gap = me.b.y - bot.b.y;
-        bot.boost = gap > 6 ? 1.12 : gap > 2 ? 1.05 : gap < -6 ? 0.8 : gap < -2 ? 0.92 : 1;
-        bot.bad = 0.12;
-        if (window.__autoMe && !me.finish) { me.wps = me.wps || buildWaypoints(); me.speed = 1; me.boost = 1; me.bad = 0; const [ax, az, aj] = botThink(me, STEP); me.auto = true; updateRunner(me, ax, az, aj, true, STEP); } else
-        updateRunner(me, mx, mz, jp && state === 'play', jumpHeld, STEP);
-        const [bx, bz, bj] = bot.finish ? [0, 0, false] : botThink(bot, STEP);
-        updateRunner(bot, bx, bz, bj, true, STEP);
+        for (const bot of bots) {
+          const gap = me.b.y - bot.b.y;
+          bot.boost = gap > 6 ? 1.12 : gap > 2 ? 1.05 : gap < -6 ? 0.8 : gap < -2 ? 0.92 : 1;
+          const [bx, bz, bj] = bot.finish ? [0, 0, false] : botThink(bot, STEP);
+          updateRunner(bot, bx, bz, bj, true, STEP);
+        }
       }
       if (state === 'done') { doneT -= dt; if (doneT <= 0) { state = 'end'; showEnd(); } }
     } else updateWorld(T, 0);
-    drawRunner(me); drawRunner(bot); updateCamera(dt); updateHud();
+    for (const r of all) drawRunner(r); updateCamera(dt); updateHud();
   } else if (state === 'title' || state === 'end') {
     updateWorld(T, dt);
-    const a = T * 0.15;
-    camera.position.set(Math.cos(a) * 26, 18, Math.sin(a) * 26); camera.lookAt(0, 13, 0);
-    if (me) { drawRunner(me); drawRunner(bot); }
+    const a = T * 0.12, h = 8 + (0.5 - 0.5 * Math.cos(T * 0.06)) * 90;
+    camera.position.set(Math.cos(a) * 30, h + 6, Math.sin(a) * 30); camera.lookAt(0, h, 0);
+    for (const r of all) drawRunner(r);
   }
   renderer.render(scene, camera);
 }
@@ -630,10 +651,14 @@ function goHome() {
   for (const o of ['ovEnd', 'ovPause']) $(o).classList.remove('on');
   $('ovTitle').classList.add('on'); showBest();
 }
-function showBest() { $('tBest').textContent = S.best ? `최고 기록 ${S.best.toFixed(1)}초 · 1등 ${S.wins}번` : ''; }
+function showBest() {
+  let t = S.best ? `최고 기록 ${S.best.toFixed(1)}초 · 1등 ${S.wins}번` : (S.wins ? `1등 ${S.wins}번` : '');
+  if (S.note) t = '탑이 10층으로 높아져서 최고 기록은 새로 재요. ' + t;
+  $('tBest').textContent = t;
+}
 function sndLabel() { $('bSnd').textContent = S.snd ? '소리 켜짐' : '소리 꺼짐'; }
 
-$('bStart').onclick = () => { sfx('check'); results.length = 0; startGame(); };
+$('bStart').onclick = () => { if (S.note) { S.note = 0; save(); } sfx('check'); results.length = 0; startGame(); };
 $('bAgain').onclick = () => { results.length = 0; startGame(); };
 $('bRetry').onclick = () => { results.length = 0; startGame(); };
 $('bHome').onclick = goHome; $('bHome2').onclick = goHome;
@@ -661,7 +686,7 @@ function buildPicker() {
 
 buildWorld(); resize(); buildPicker(); showBest(); sndLabel();
 requestAnimationFrame(frame);
-window.__tower = { get me() { return me; }, get bot() { return bot; }, get state() { return state; }, cols, PADS, GAME_VER, setCam(y, p) { camYaw = y; camPitch = p; } };
+window.__tower = { get me() { return me; }, get bots() { return bots; }, get state() { return state; }, cols, PADS, GAME_VER, setCam(y, p) { camYaw = y; camPitch = p; } };
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
