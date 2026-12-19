@@ -74,6 +74,7 @@ p{margin:0;color:var(--soft)}
 .help{font-size:15px;color:var(--soft);line-height:1.5}
 .pets{grid-template-columns:repeat(4,1fr)}
 #bStart{flex:1 1 180px}
+#bCont{width:100%}
 #bWard small{color:var(--fr)}
 .wtop{display:flex;align-items:center;justify-content:center;gap:14px}
 #wPrev{width:min(150px,30vmin);height:min(150px,30vmin);background:#e6f6ff;border-radius:20px}
@@ -106,8 +107,9 @@ p{margin:0;color:var(--soft)}
 
 <div class="ov full on" id="ovTitle"><div class="card">
  <h1>콩콩펫 구름탑</h1>
- <p>구름 위 10층 탑을 빙글빙글 뛰어올라요!<br>컴퓨터 친구 10명보다 먼저 꼭대기 별에 닿아 볼까요?</p>
+ <p>구름 위 100층 탑을 빙글빙글 뛰어올라요!<br>컴퓨터 친구 10명보다 먼저 꼭대기 별에 닿아 볼까요?</p>
  <div class="pets" id="pets"></div>
+ <button class="big" id="bCont" style="display:none">▶ 이어하기</button>
  <div class="row"><button class="big" id="bStart">출발!</button><button class="sub" id="bWard">👕 옷장</button></div>
  <p class="help">탑 곳곳의 💎 보석과 ⭐ 큰 별을 모아 옷장에서 꾸며요</p>
  <div class="best" id="tBest"></div>

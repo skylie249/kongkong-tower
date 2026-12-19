@@ -6,14 +6,14 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-const GAME_VER = '1.2';
-const SAVE_KEY = 'kongTower.save', SAVE_V = 3;
+const GAME_VER = '1.3';
+const SAVE_KEY = 'kongTower.save', SAVE_V = 4;
 
 // ---------- 저장 (버전 관리) ----------
 function loadSave() {
   let s = null;
   try { s = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { s = null; }
-  const def = { v: SAVE_V, pet: 'crested', best: 0, clears: 0, wins: 0, snd: 1, gems: 0, own: [], wear: { hat: '', face: '', back: '', shirt: '' } };
+  const def = { v: SAVE_V, pet: 'crested', best: 0, clears: 0, wins: 0, snd: 1, topFloor: 0, gems: 0, own: [], wear: { hat: '', face: '', back: '', shirt: '' } };
   if (!s || typeof s !== 'object') return def;
   // 앞으로 저장 형식이 바뀌면 여기서 옛 저장을 새 형식으로 옮김 (MIGRATE[옛 v](s))
   const MIGRATE = {
@@ -21,6 +21,8 @@ function loadSave() {
     1: o => Object.assign({}, o, { v: 2, best: 0, best3: o.best || 0, note: o.best ? 1 : 0 }),
     // v2 → v3: 보석·옷장 추가. 기존 기록은 그대로 두고 새 칸만 만듦
     2: o => Object.assign({}, o, { v: 3, gems: 0, own: [], wear: { hat: '', face: '', back: '', shirt: '' } }),
+    // v3 → v4: 100층 탑. 10층 최고 기록만 새로 잼(보석·옷·1등 횟수는 그대로)
+    3: o => Object.assign({}, o, { v: 4, best: 0, best10: o.best || 0, note: o.best ? 1 : o.note || 0, topFloor: 0 }),
   };
   while (s.v < SAVE_V && MIGRATE[s.v]) s = MIGRATE[s.v](s);
   const o = Object.assign({}, def, s, { v: SAVE_V });
@@ -187,42 +189,90 @@ function animPet(g, t, speed, air) {
 }
 
 // ---------- 세상 ----------
-const NF = 10, FLOOR_Y = Array.from({ length: NF + 1 }, (_, i) => i * 10);
-const FR = 6.5, PR_RING = 9.5, PILLAR = 2.2;
+// 100층 탑. 발판은 층마다 정해진 씨앗으로 만들어서 언제나 같은 탑(이어하기에 필요)
+const NF = 100, FLOOR_Y = Array.from({ length: NF + 1 }, (_, i) => i * 10);
+const TOWER_ID = 'T100-1';
+const FR = 6.5, PR_RING = 9.5, PILLAR = 2.2, WALK_A = 1.3;
+const FLOOR_A = [];       // 층 f에 올라서는 각도
 const cols = [];          // 충돌체
-const solids = [];        // 카메라가 피할 메시
 const vanishers = [], movers = [];
+// 높이 10m(한 층)마다 나눠 둠: 가까운 층만 충돌 검사·그리기
+const bucket = y => y < 0 ? 0 : y >= NF * 10 ? NF : Math.floor(y / 10);
+const colsBy = Array.from({ length: NF + 1 }, () => []), solidsBy = Array.from({ length: NF + 1 }, () => []), gemsBy = Array.from({ length: NF + 1 }, () => []);
+let groups = [];
 let goal = null;
 
 const cv = document.getElementById('cv');
 const renderer = new WebGLRenderer({ canvas: cv, antialias: true, powerPreference: 'high-performance' });
 renderer.outputColorSpace = SRGBColorSpace;
 const scene = new Scene();
+const SKY = [[0, new Color(0x9fd8f7)], [400, new Color(0xb8e4ff)], [650, new Color(0xffc9a8)], [850, new Color(0xb08ad8)], [1000, new Color(0x6a6ab8)]];
 scene.background = new Color(0x9fd8f7);
 scene.fog = new Fog(0x9fd8f7, 40, 110);
 const camera = new PerspectiveCamera(60, 1, 0.1, 200);
 scene.add(new HemisphereLight(0xffffff, 0xd8c8a8, 2.6));
 const sun = new DirectionalLight(0xffffff, 1.5); sun.position.set(20, 40, 15); scene.add(sun);
+function skyAt(y) {
+  for (let i = 1; i < SKY.length; i++) if (y <= SKY[i][0]) { scene.background.copy(SKY[i - 1][1]).lerp(SKY[i][1], (y - SKY[i - 1][0]) / (SKY[i][0] - SKY[i - 1][0])); scene.fog.color.copy(scene.background); return; }
+}
 
+function addCol(c) {
+  cols.push(c);
+  for (let b = bucket(c.y0 + 0.01); b <= bucket(c.y1); b++) colsBy[b].push(c);
+  if (c.mesh && !c.noCam) solidsBy[bucket(c.y1 - 0.01)].push(c.mesh);
+}
 function addCyl(x, y1, z, r, th, color, opt = {}) {
-  const m = new Mesh(new CylinderGeometry(r, r, th, opt.seg || 24), mat(color));
-  m.position.set(x, y1 - th / 2, z); scene.add(m);
-  // 윗면 테두리(경계가 잘 보이게)
-  const rim = new Mesh(new CylinderGeometry(r * 0.86, r * 0.86, 0.04, opt.seg || 24), mat(opt.top || lighten(color)));
+  const m = new Mesh(new CylinderGeometry(r, r, th, opt.seg || 20), mat(color));
+  m.position.set(x, y1 - th / 2, z); groups[bucket(y1 - 0.01)].add(m);
+  const rim = new Mesh(new CylinderGeometry(r * 0.86, r * 0.86, 0.04, opt.seg || 20), mat(opt.top || lighten(color)));
   rim.position.y = th / 2 + 0.01; m.add(rim);
   const c = Object.assign({ type: 'cyl', x, z, r, y1, y0: y1 - th, mesh: m, on: true, dx: 0, dy: 0, dz: 0 }, opt);
-  cols.push(c); if (!opt.noCam) solids.push(m);
+  addCol(c);
   return c;
 }
 function lighten(c) { const k = new Color(c); k.lerp(new Color(0xffffff), 0.35); return k.getHex(); }
 
+// 층 f(0~99)의 발판 계획: 위로 갈수록 틈이 넓고, 발판이 작고, 움직이는 발판이 빠르고 많아짐
+function floorPlan(f) {
+  const rnd = mulberry(9000 + f * 7), d = f / (NF - 1), last = f === NF - 1;
+  const LASTK = ['m', 'x', 't', 'xv', 'x', 'm', 'xv', 'x', 't', 'x', 'u', 'x', 'm', 'xv', 'x', 't'];
+  const n = last ? LASTK.length : f >= 80 ? 8 : 9;
+  const pads = [];
+  for (let i = 0; i < n; i++) {
+    let k = 's';
+    // 마지막 층: 아주 작은 발판, 빠르게 움직이는 발판과 사라지는 발판이 번갈아 나옴
+    if (last) k = LASTK[i];
+    else if (f >= 2) {
+      const w = { s: Math.max(0, 1 - 1.35 * d) + (f < 10 ? 0.8 : 0), x: f >= 1 ? 0.2 + d : 0, m: f >= 2 ? 0.25 + d : 0, v: f >= 3 ? 0.2 + d : 0, u: f >= 4 ? 0.2 + d : 0, t: f >= 7 ? 0.2 + d : 0 };
+      let sum = 0; for (const q in w) sum += w[q];
+      let x = rnd() * sum; for (const q in w) { x -= w[q]; if (x <= 0) { k = q; break; } }
+      // 위아래 발판 두 개 연속, 사라지는 발판 바로 다음 위아래 발판은 없음 (기다릴 수 없는 곳은 안 만듦)
+      if (k === 'u' && pads[i - 1] && (pads[i - 1].k === 'u' || pads[i - 1].vanish)) k = 'x';
+    }
+    const p = { k, r: 1.15 - 0.4 * d, gap: 0.8 + 1.9 * d + (rnd() - 0.5) * 0.2 + (f >= 90 ? 0.1 : 0) };
+    const lastV = k === 'xv'; if (lastV) p.k = k = 'x';
+    if (k === 'x') p.r = Math.max(0.55, p.r * 0.72);
+    if (last) { p.r = k === 'x' ? 0.45 : 0.55; p.gap = 2.5; }
+    if (k === 'm') p.move = { rad: 0.9 + 0.8 * d, ay: 0, ang: 0, w: 1.0 + 1.1 * d + rnd() * 0.2, ph: rnd() * 6 };
+    if (k === 'u') p.move = { rad: 0, ay: 0.4 + 0.2 * d, ang: 0, w: 1.0 + 0.9 * d, ph: rnd() * 6 };
+    if (k === 't') p.move = { rad: 0, ay: 0, ang: 0.06 + 0.07 * d, w: 1.1 + 1.0 * d, ph: rnd() * 6 };
+    // 높은 층: 움직이는 발판이 사라지기도 함
+    if (k === 'v' || (k === 'x' && !last && rnd() < (d - 0.45) * 1.3) || lastV) p.vanish = { shake: Math.max(0.55, 1.0 - 0.45 * d), gone: 2.2 + 1.0 * d };
+    if (last && p.move) p.move.w = 2.3;
+    if (i === 0) p.gap = 0;
+    pads.push(p);
+  }
+  // 사라지는 발판 다음이 움직이는 발판이면 기다릴 수가 없으니 사라지지 않게 함 (어렵지만 언제나 갈 수 있게)
+  for (let i = 0; i < pads.length - 1; i++) if (pads[i].vanish && pads[i + 1].move) { pads[i].vanish = null; if (pads[i].k === 'v') pads[i].k = 's'; }
+  return pads;
+}
+
 function buildWorld() {
+  groups = Array.from({ length: NF + 1 }, () => { const g = new Group(); scene.add(g); return g; });
   // 땅 (1층 바닥)
   const ground = new Mesh(new CylinderGeometry(45, 45, 1, 48), mat(0x8fd16a));
-  ground.position.y = -0.5; scene.add(ground);
-  cols.push({ type: 'cyl', x: 0, z: 0, r: 45, y1: 0, y0: -1, on: true, dx: 0, dy: 0, dz: 0, floor: 0, ground: 1 });
-  solids.push(ground);
-  // 꽃밭·나무
+  ground.position.y = -0.5; groups[0].add(ground);
+  addCol({ type: 'cyl', x: 0, z: 0, r: 45, y1: 0, y0: -1, on: true, dx: 0, dy: 0, dz: 0, floor: 0, ground: 1, mesh: ground });
   const rnd = mulberry(7);
   for (let i = 0; i < 26; i++) {
     const a = rnd() * Math.PI * 2, r = 15 + rnd() * 26, x = Math.cos(a) * r, z = Math.sin(a) * r;
@@ -231,30 +281,60 @@ function buildWorld() {
       box(0.5, 1.4, 0.5, 0x9c6b3e, 0, 0.7, 0, t);
       box(1.8, 1.4, 1.8, [0x6cc46a, 0x7fd47c, 0xffb7d0][i % 3], 0, 2, 0, t);
       box(1.2, 0.8, 1.2, [0x8bdc87, 0x9ae397, 0xffcfe0][i % 3], 0, 3, 0, t);
-      scene.add(t);
-    } else {
-      box(0.25, 0.25, 0.25, [0xff8fb0, 0xffe066, 0xffffff, 0xb79cff][i % 4], x, 0.13, z, scene);
-    }
+      groups[0].add(t);
+    } else box(0.25, 0.25, 0.25, [0xff8fb0, 0xffe066, 0xffffff, 0xb79cff][i % 4], x, 0.13, z, groups[0]);
   }
-  // 구름
-  for (let i = 0; i < 34; i++) {
-    const a = rnd() * Math.PI * 2, r = 22 + rnd() * 30, cl = new Group();
-    cl.position.set(Math.cos(a) * r, 6 + rnd() * 100, Math.sin(a) * r);
+  // 구름 (높이 따라 흩어 둠)
+  for (let i = 0; i < 160; i++) {
+    const a = rnd() * Math.PI * 2, r = 22 + rnd() * 30, cl = new Group(), y = 6 + rnd() * 1000;
+    cl.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
     for (let k = 0; k < 4; k++) box(2 + rnd() * 2.5, 1 + rnd(), 2 + rnd() * 2, 0xffffff, (k - 1.5) * 1.6, rnd() * 0.6, rnd() * 1.2, cl);
-    scene.add(cl);
+    groups[bucket(y)].add(cl);
   }
-  const floorCol = [0, 0x9fe3c9, 0xc9b6ff, 0xffc79f, 0xa8dcff, 0xffb3c9, 0xd7f08a, 0xffd59a, 0xb8c4ff, 0xf7b8ff, 0xffe27a];
+  const floorCol = [0x9fe3c9, 0xc9b6ff, 0xffc79f, 0xa8dcff, 0xffb3c9, 0xd7f08a, 0xffd59a, 0xb8c4ff, 0xf7b8ff, 0xffe27a];
   const pillarCol = [0xf3e3c8, 0xe9ddff, 0xffe6d2, 0xdff1ff, 0xffe3ec, 0xeef8d6, 0xfff0dc, 0xe5e9ff, 0xfbe5ff, 0xfff6cc];
-  // 층 바닥 + 기둥
-  for (let f = 1; f <= NF; f++) {
-    const c = addCyl(0, FLOOR_Y[f], 0, f === NF ? 7 : FR, 0.6, floorCol[f], { floor: f, seg: 40 });
-    if (f === NF) goal = c;
-  }
+  const COL = { m: 0x5d8dff, u: 0x47c8c0, t: 0xffa24c, v: 0xff8fb8, x: 0xb3e98a };
+  const sCol = [0x7fd0f5, 0xffe27a, 0xa8e6a1];
+  FLOOR_A[0] = -Math.PI / 2;
   for (let f = 0; f < NF; f++) {
-    addCyl(0, FLOOR_Y[f + 1] - 0.6, 0, PILLAR, 10 - 0.6, pillarCol[f], { seg: 20, pillar: 1 });
-    for (let k = 0; k < 6; k++) {
-      const a = k / 6 * Math.PI * 2 + f * 0.5, w = box(0.7, 1.1, 0.1, 0x6e8fb8, Math.sin(a) * (PILLAR + 0.01), FLOOR_Y[f] + 5, Math.cos(a) * (PILLAR + 0.01), scene);
-      w.rotation.y = a;
+    const plan = floorPlan(f), list = [];
+    let a = FLOOR_A[f] + WALK_A, prevR = 0;
+    const n = plan.length, F = FLOOR_Y[f];
+    for (let i = 0; i < n; i++) {
+      const p = plan[i];
+      if (i > 0) a += (p.gap + prevR + p.r) / PR_RING;
+      prevR = p.r;
+      const y = F + 1 + i * (9 / n) + 0.1;
+      const opt = { pad: 1, floorOf: f, kind: p.k, move: p.move, vanish: p.vanish ? 1 : 0, vShake: p.vanish && p.vanish.shake, vGone: p.vanish && p.vanish.gone };
+      const color = p.vanish ? COL.v : COL[p.k] || sCol[(i + f) % 3];
+      const c = addCyl(Math.cos(a) * PR_RING, y, Math.sin(a) * PR_RING, p.r, 0.5, color, opt);
+      c.ang = a; c.baseY = y; c.gapPrev = p.gap;
+      if (p.move) movers.push(c);
+      if (p.vanish) { c.vt = 0; c.state = 0; vanishers.push(c); c.mesh.material = c.mesh.material.clone(); c.mesh.material.transparent = true; if (p.move) c.mesh.children[0].material = mat(COL[p.k]); }
+      list.push(c);
+    }
+    PADS[f] = list;
+    FLOOR_A[f + 1] = a + 0.12;
+    // 층 바닥 + 기둥 + 창문
+    const top = f + 1 === NF, ten = (f + 1) % 10 === 0;
+    const fc = addCyl(0, FLOOR_Y[f + 1], 0, top ? 7 : FR, 0.6, top ? 0xffe27a : ten ? 0xffd23f : floorCol[(f + 1) % 10], { floor: f + 1, seg: 36 });
+    if (top) goal = fc;
+    addCyl(0, FLOOR_Y[f + 1] - 0.6, 0, PILLAR, 10 - 0.6, pillarCol[f % 10], { seg: 18, pillar: 1 });
+    for (let k = 0; k < 4; k++) {
+      const wa = k / 4 * Math.PI * 2 + f * 0.5, w = box(0.7, 1.1, 0.1, 0x6e8fb8, Math.sin(wa) * (PILLAR + 0.01), F + 5, Math.cos(wa) * (PILLAR + 0.01), groups[f]);
+      w.rotation.y = wa;
+    }
+    // 보석: 작은 보석 4개 + 어려운 발판 위 큰 별
+    const gi = [1, 3, 5, 7].filter(i => i < n);
+    for (const i of gi) addGem(list[i], 1);
+    const hard = list.filter((c, i) => c.kind !== 's' && !gi.includes(i));
+    addGem(hard.length ? hard[f % hard.length] : list[n - 1], 5);
+    // 깃발(체크포인트). 10층마다 큰 금색 깃발
+    if (!top) {
+      const fl = new Group(), fa = FLOOR_A[f + 1] - 0.45;
+      fl.position.set(Math.cos(fa) * 4.6, FLOOR_Y[f + 1], Math.sin(fa) * 4.6);
+      box(0.12, ten ? 3 : 2, 0.12, 0xffffff, 0, ten ? 1.5 : 1, 0, fl); box(ten ? 1.4 : 0.9, ten ? 0.8 : 0.55, 0.05, ten ? 0xffc83a : 0xff6f9f, ten ? 0.72 : 0.48, ten ? 2.6 : 1.7, 0, fl);
+      groups[f + 1].add(fl);
     }
   }
   // 꼭대기 별
@@ -262,46 +342,12 @@ function buildWorld() {
   box(0.3, 2.2, 0.3, 0xffffff, 0, 1.1, 0, star);
   const s1 = box(1.4, 1.4, 0.3, 0xffd23f, 0, 3, 0, star); s1.rotation.z = Math.PI / 4;
   box(1.4, 1.4, 0.3, 0xffd23f, 0, 3, 0, star);
-  scene.add(star); goal.star = star;
-  // 층마다 체크포인트 깃발 + 층 번호 블록
-  for (let f = 1; f < NF; f++) {
-    const fl = new Group(); fl.position.set(0, FLOOR_Y[f], 0);
-    const a = spiralStart(f) + Math.PI * 0.5;
-    fl.position.x = Math.cos(a) * 4.6; fl.position.z = Math.sin(a) * 4.6;
-    box(0.12, 2, 0.12, 0xffffff, 0, 1, 0, fl); box(0.9, 0.55, 0.05, 0xff6f9f, 0.48, 1.7, 0, fl);
-    scene.add(fl);
-  }
-  // 발판: 층마다 바깥을 빙글빙글. 층마다 섞이는 발판 종류
-  //  s 고정, m 앞뒤로 움직임, u 위아래, t 옆으로 미끄러짐, v 사라짐, x 작은 발판
-  const PLAN = [
-    'sssssssss', 'sssxsssxs', 'smsmsmsms', 'svsvsvsvs', 'sustsusts',
-    'smvsmvsus', 'xsxsxsxsx', 'stvtsvtst', 'mvumvumvs', 'xvmxvtuvs'];
-  const ARC = [3.0, 3.2, 3.3, 3.1, 3.2, 3.3, 3.0, 3.2, 3.3, 3.3];
-  const COL = { s: null, m: 0x5d8dff, u: 0x47c8c0, t: 0xffa24c, v: 0xff8fb8, x: 0xb3e98a };
-  const sCol = [[0x7fd0f5, 0xffe27a, 0xa8e6a1], [0xffe27a, 0xa8e6a1], [0xa8e6a1], [0xb3e98a], [0xffe27a], [0xa8e6a1], [0x7fd0f5], [0xffe27a], [0xa8e6a1], [0x7fd0f5]];
-  for (let f = 0; f < NF; f++) {
-    const plan = PLAN[f], n = plan.length, dA = ARC[f] / PR_RING, a0 = spiralStart(f + 1) - (n + 0.3) * dA;
-    const list = [];
-    for (let i = 0; i < n; i++) {
-      const k = plan[i], a = a0 + i * dA, y = FLOOR_Y[f] + 1 + i * (9 / n) + 0.1;
-      const r = k === 'x' ? 0.85 : 1.15, opt = { pad: 1, floorOf: f, kind: k };
-      if (k === 'm') opt.move = { rad: 1.3, ay: 0, ang: 0, w: 1.2 + i * 0.07, ph: i };
-      if (k === 'u') opt.move = { rad: 0, ay: 0.7, ang: 0, w: 1.1, ph: i };
-      if (k === 't') opt.move = { rad: 0, ay: 0, ang: 0.09, w: 1.3, ph: i * 1.7 };
-      if (k === 'v') opt.vanish = 1;
-      const color = COL[k] || sCol[f][i % sCol[f].length];
-      const c = addCyl(Math.cos(a) * PR_RING, y, Math.sin(a) * PR_RING, r, 0.5, color, opt);
-      c.ang = a; c.baseY = y;
-      if (opt.move) movers.push(c);
-      if (opt.vanish) { c.vt = 0; c.state = 0; vanishers.push(c); c.mesh.material = c.mesh.material.clone(); c.mesh.material.transparent = true; }
-      list.push(c);
-    }
-    PADS[f] = list;
-    // 보석: 층마다 작은 보석 4개(1개씩) + 어려운 발판 위 큰 별 1개(5개)
-    for (const i of [1, 3, 5, 7]) addGem(list[i], 1);
-    const hard = list.map((c, i) => [c, i]).filter(([c, i]) => c.kind !== 's' && i !== 1 && i !== 3 && i !== 5 && i !== 7);
-    addGem(hard.length ? hard[(f * 3) % hard.length][0] : list[8], 5);
-  }
+  groups[NF].add(star); goal.star = star;
+}
+let visB = -99;
+function showNear(y) {
+  const cb = bucket(y); if (cb === visB) return; visB = cb;
+  groups.forEach((g, b) => g.visible = Math.abs(b - cb) <= 3);
 }
 const gems = [];
 const gemGeo = new BoxGeometry(0.34, 0.34, 0.34), starGeo = new BoxGeometry(0.7, 0.7, 0.18);
@@ -311,30 +357,33 @@ function addGem(c, val) {
   const g = new Group();
   if (val > 1) { const a = new Mesh(starGeo, starMat), b = new Mesh(starGeo, starMat); a.rotation.z = Math.PI / 4; g.add(a, b); }
   else { const m = new Mesh(gemGeo, gemMats[gems.length % 3]); m.rotation.set(Math.PI / 4, 0, Math.PI / 4); g.add(m); }
-  scene.add(g); gems.push({ g, c, val, taken: false, ph: gems.length });
+  const b = bucket(c.y1);
+  groups[b].add(g); const o = { g, c, val, taken: false, ph: gems.length, id: gems.length };
+  gems.push(o); gemsBy[b].push(o);
 }
 function updateGems(t) {
-  for (const o of gems) {
+  for (let b = Math.max(0, visB - 3); b <= Math.min(NF, visB + 3); b++) for (const o of gemsBy[b]) {
     if (o.taken) continue;
     o.g.position.set(o.c.x, o.c.y1 + 1.0 + Math.sin(t * 3 + o.ph) * 0.12, o.c.z);
     o.g.rotation.y = t * 2 + o.ph;
   }
 }
 function pickGems(r) {
-  const b = r.b;
-  for (const o of gems) {
+  const b = r.b, cb = bucket(b.y);
+  for (let k = Math.max(0, cb - 1); k <= Math.min(NF, cb + 1); k++) for (const o of gemsBy[k]) {
     if (o.taken) continue;
     const p = o.g.position, dx = p.x - b.x, dz = p.z - b.z, dy = p.y - (b.y + 0.9);
     if (dx * dx + dz * dz < 0.8 && Math.abs(dy) < 1.1) {
-      o.taken = true; o.g.visible = false; runGems += o.val;
+      // 먹는 즉시 저장 (갑자기 꺼져도 남음)
+      o.taken = true; o.g.visible = false; runGems += o.val; S.gems += o.val; save();
       sfx(o.val > 1 ? 'star' : 'gem'); if (o.val > 1) say('큰 별! 보석 +5', 1.1);
     }
   }
 }
 let runGems = 0;
 const PADS = [];
-// 층 f의 발판이 끝나고 다음 층으로 올라서는 각도 (층마다 반 바퀴씩 돌아감)
-function spiralStart(f) { return -Math.PI / 2 + f * Math.PI * 1.15; }
+// 층 f에 올라서는 각도 (발판 나선이 끝나는 곳)
+function spiralStart(f) { return FLOOR_A[f]; }
 function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 function updateWorld(t, dt) {
@@ -348,16 +397,17 @@ function updateWorld(t, dt) {
   for (const c of vanishers) {
     if (c.state === 1) { // 흔들림
       c.vt -= dt; c.mesh.position.x = c.x + Math.sin(t * 60) * 0.06;
-      if (c.vt <= 0) { c.state = 2; c.vt = 2.4; c.on = false; c.mesh.visible = false; }
+      c.mesh.material.opacity = 0.4 + 0.6 * Math.max(0, c.vt / c.vShake);
+      if (c.vt <= 0) { c.state = 2; c.vt = c.vGone; c.on = false; c.mesh.visible = false; }
     } else if (c.state === 2) {
       c.vt -= dt; if (c.vt <= 0) { c.state = 0; c.on = true; c.mesh.visible = true; c.mesh.position.x = c.x; c.mesh.material.opacity = 1; }
     }
-    if (c.state === 1) c.mesh.material.opacity = 0.4 + 0.6 * (c.vt / 0.9);
   }
   if (goal.star) { goal.star.rotation.y = t * 1.2; }
   updateGems(t);
 }
-function stepOn(c) { if (c && c.vanish && c.state === 0) { c.state = 1; c.vt = 0.9; sfx('shake'); } }
+// 사라지는 발판은 내가 밟을 때만 사라짐 (컴퓨터 친구 10명이 다 없애 버리지 않게)
+function stepOn(c) { if (c && c.vanish && c.state === 0) { c.state = 1; c.vt = c.vShake; sfx('shake'); } }
 
 // ---------- 물리 (원기둥 몸통 vs 원기둥 발판) ----------
 const G = 26, JUMP_V = 9.6, RUN = 6.2, BR = 0.36, BH = 1.8, COYOTE = 0.12, BUFFER = 0.13;
@@ -374,13 +424,12 @@ function physStep(b, wantX, wantZ, dt, speed) {
   const py = b.y;
   b.x += b.vx * dt; b.z += b.vz * dt; b.y += b.vy * dt;
   const was = b.ground; b.ground = null;
-  for (const c of cols) {
+  const b0 = bucket(b.y - 1), b1 = bucket(b.y + BH + 0.5);
+  for (let k = b0; k <= b1; k++) for (const c of colsBy[k]) {
     if (!c.on) continue;
     const dx = b.x - c.x, dz = b.z - c.z, d2 = dx * dx + dz * dz, R = c.r + BR;
     if (d2 >= R * R) continue;
-    if (b.y >= c.y1 || b.y + BH <= c.y0) {
-      continue;
-    }
+    if (b.y >= c.y1 || b.y + BH <= c.y0) continue;
     const d = Math.sqrt(d2);
     // 위에서 내려옴 → 착지 (작은 턱은 올라섬)
     if (py >= c.y1 - 0.08 - Math.max(0, c.dy) || (c.y1 - b.y < 0.35 && was && b.vy <= 0.1 && d < c.r + BR * 0.2)) {
@@ -388,8 +437,8 @@ function physStep(b, wantX, wantZ, dt, speed) {
     }
     if (py + BH <= c.y0 + 0.05 && b.vy > 0) { b.y = c.y0 - BH; b.vy = 0; continue; }
     // 옆으로 밀어냄
-    const k = d > 1e-4 ? (R - d) / d : 0;
-    if (d > 1e-4) { b.x += dx * k; b.z += dz * k; const vn = (b.vx * dx + b.vz * dz) / d; if (vn < 0) { b.vx -= vn * dx / d; b.vz -= vn * dz / d; } }
+    const kk = d > 1e-4 ? (R - d) / d : 0;
+    if (d > 1e-4) { b.x += dx * kk; b.z += dz * kk; const vn = (b.vx * dx + b.vz * dz) / d; if (vn < 0) { b.vx -= vn * dx / d; b.vz -= vn * dz / d; } }
     else b.x += R;
   }
   // 바닥에 붙어 있게: 땅 바로 위에 살짝 떠 있으면 내려붙임
@@ -397,11 +446,12 @@ function physStep(b, wantX, wantZ, dt, speed) {
     const g = groundUnder(b.x, b.z, b.y + 0.05);
     if (g && b.y - g.y1 < 0.25) { b.y = g.y1; b.vy = 0; b.ground = g; }
   }
-  if (b.ground) { b.air = 0; if (b.ground !== was) stepOn(b.ground); b.lastGround = b.ground; } else b.air += dt;
+  if (b.ground) { b.air = 0; if (b.ground !== was && b.isMe) stepOn(b.ground); b.lastGround = b.ground; } else b.air += dt;
 }
 function groundUnder(x, z, y) {
   let best = null;
-  for (const c of cols) {
+  const cb = bucket(y);
+  for (let k = Math.max(0, cb - 1); k <= cb; k++) for (const c of colsBy[k]) {
     if (!c.on || c.y1 > y + 0.01) continue;
     const dx = x - c.x, dz = z - c.z;
     if (dx * dx + dz * dz > (c.r + BR * 0.5) ** 2) continue;
@@ -447,15 +497,16 @@ let me = null, bots = [], all = [];
 const shadowMat = new MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false });
 const shadowGeo = new CircleGeometry(0.45, 20);
 
-function makeRunner(pet, isBot, idx) {
+function makeRunner(pet, isBot, idx, hat) {
   const shirt = isBot ? BOT_SHIRTS[idx - 1] : null;
   // 컴퓨터 친구도 가끔 모자를 씀
-  const hats = ['', '', 'cap', 'ribbon', 'flower', 'wizard', 'crown'], bw = { hat: hats[(Math.random() * hats.length) | 0] };
-  const mesh = makePet(pet, shirt && shirt[0], isBot ? bw : S.wear); scene.add(mesh);
+  const hats = ['', '', 'cap', 'ribbon', 'flower', 'wizard', 'crown'];
+  if (hat == null) hat = hats[(Math.random() * hats.length) | 0];
+  const mesh = makePet(pet, shirt && shirt[0], isBot ? { hat } : S.wear); scene.add(mesh);
   const sh = new Mesh(shadowGeo, shadowMat); sh.rotation.x = -Math.PI / 2; scene.add(sh);
   const [da, r] = SLOT[idx], a = spiralStart(0) + da;
   const b = makeBody(Math.cos(a) * r, 0, Math.sin(a) * r);
-  return { pet, isBot, mesh, sh, b, check: 0, finish: 0, floor: 0, coy: 0, buf: 0, held: false, anim: 0, wp: 0, think: 0, mistake: 0, name: isBot ? BOT_NAMES[idx - 1] : '나', ui: shirt ? shirt[1] : PETS[pet].ui, idx };
+  return { pet, isBot, mesh, sh, b, check: 0, finish: 0, floor: 0, coy: 0, buf: 0, held: false, anim: 0, wp: 0, think: 0, mistake: 0, name: isBot ? BOT_NAMES[idx - 1] : '나', ui: shirt ? shirt[1] : PETS[pet].ui, idx, hat };
 }
 // 출발 자리: 나는 맨 앞 가운데, 컴퓨터 친구는 두 줄로
 const SLOT = [[0, 6.3], [-0.36, 6.3], [-0.24, 6.3], [-0.12, 6.3], [0.12, 6.3], [0.24, 6.3], [-0.3, 7.7], [-0.15, 7.7], [0, 7.7], [0.15, 7.7], [0.3, 7.7]];
@@ -466,11 +517,46 @@ function resetWorld() {
   for (const c of vanishers) { c.state = 0; c.on = true; c.mesh.visible = true; c.mesh.material.opacity = 1; c.mesh.position.x = c.x; }
 }
 
-function startGame() {
-  bankGems();
-  clearRunners(); resetWorld(); banked = false;
+// ---------- 이어하기: 층에 오를 때마다·몇 초마다·화면이 꺼질 때 진행을 저장 ----------
+const RUN_KEY = 'kongTower.run';
+function loadRun() {
+  try { const r = JSON.parse(localStorage.getItem(RUN_KEY)); if (r && r.tid === TOWER_ID && r.bots && r.bots.length === NB && PETS[r.pet]) return r; } catch (e) {}
+  return null;
+}
+function saveRun() {
+  if (!me || me.finish || state === 'title' || state === 'end') return;
+  const r = { tid: TOWER_ID, pet: me.pet, check: me.check, t: +runT.toFixed(1), gems: runGems, taken: gems.filter(o => o.taken).map(o => o.id),
+    bots: bots.map(b => ({ pet: b.pet, name: b.name, idx: b.idx, hat: b.hat, speed: b.speed, bad: b.bad, check: b.check, finish: b.finish })), res: results };
+  try { localStorage.setItem(RUN_KEY, JSON.stringify(r)); } catch (e) {}
+}
+function clearRun() { try { localStorage.removeItem(RUN_KEY); } catch (e) {} }
+let runSaveT = 0;
+
+function startGame(resume) {
+  const R = resume ? loadRun() : null;
+  if (!R) clearRun();
+  clearRunners(); resetWorld(); results.length = 0;
+  if (R) {
+    // 저장된 친구로 이어함 (옷장에서 바꾼 옷은 그대로 반영)
+    me = makeRunner(R.pet, false, 0); me.b.isMe = true;
+    bots = R.bots.map(o => { const r = makeRunner(o.pet, true, o.idx, o.hat); Object.assign(r, { name: o.name, speed: o.speed, bad: o.bad, check: o.check, finish: o.finish }); r.wps = buildWaypoints(); return r; });
+    for (const id of R.taken) { const o = gems[id]; if (o) { o.taken = true; o.g.visible = false; } }
+    runGems = R.gems || 0; results.push(...(R.res || []));
+    all = [me, ...bots];
+    me.check = R.check;
+    for (const r of all) { if (r.finish) { r.check = NF; Object.assign(r.b, { x: 0, z: 0, y: FLOOR_Y[NF] }); r.wp = r.wps ? r.wps.length : 0; } else if (r.check > 0) respawn(r, true); }
+    makeDots();
+    const p0 = PADS[me.check][0];
+    for (const r of all) r.b.face = Math.atan2(p0.x - r.b.x, p0.z - r.b.z);
+    camYaw = me.b.face + Math.PI; camPitch = 0.38; camDist = 8; camCur = 8;
+    runT = R.t || 0; state = 'count'; countT = 3.2;
+    document.body.classList.add('playing');
+    for (const o of ['ovTitle', 'ovEnd', 'ovPause']) $(o).classList.remove('on');
+    updateHud(); say((me.check + 1) + '층부터 이어해요', 1.4);
+    return;
+  }
   const others = PET_IDS.filter(p => p !== S.pet);
-  me = makeRunner(S.pet, false, 0);
+  me = makeRunner(S.pet, false, 0); me.b.isMe = true;
   others.sort(() => Math.random() - 0.5);
   // 고르지 않은 친구 7종 + 모자라는 만큼 다시 (옷 색으로 구분). 속도와 실수 확률은 저마다 다름
   const pets = []; while (pets.length < NB) pets.push(...others.slice().sort(() => Math.random() - 0.5));
@@ -487,7 +573,7 @@ function startGame() {
   runT = 0; state = 'count'; countT = 3.2;
   document.body.classList.add('playing');
   for (const o of ['ovTitle', 'ovEnd', 'ovPause']) $(o).classList.remove('on');
-  updateHud(); say('준비…', 1);
+  updateHud(); say('준비…', 1); saveRun();
 }
 let countT = 0;
 
@@ -515,6 +601,7 @@ function botThink(r, dt) {
   const b = r.b, wps = r.wps;
   if (r.wp >= wps.length) return [0, 0, false];
   let w = wps[r.wp];
+  if (r.hold > 0 && b.ground && !(b.ground.vanish && b.ground.state)) { r.hold -= dt; return [0, 0, false]; }
   // 떨어져서 아래 층이나 앞 발판에 내려앉았으면 거기서부터 다시 길을 찾음
   const g0 = b.ground;
   if (g0 && g0 !== w.c) {
@@ -528,7 +615,11 @@ function botThink(r, dt) {
   // 도착 판정
   if (b.ground === w.c) {
     const d = Math.hypot(tx - b.x, tz - b.z);
-    if (!w.walk || d < 0.9 || w.land) { r.wp++; r.jumped = false; return botThink(r, 0); }
+    if (!w.walk || d < 0.9 || w.land) {
+      r.wp++; r.jumped = false;
+      if (r.isBot && w.c.pad) r.hold = (1 - r.speed) * 1.4 + (1 - (r.boost || 1)) * 3 + Math.random() * 0.25;
+      return botThink(r, 0);
+    }
   }
   let dx = tx - b.x, dz = tz - b.z; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
   let jump = false;
@@ -540,8 +631,13 @@ function botThink(r, dt) {
     const higher = w.c.y1 - b.y;
     const near = edge < 1.3 + Math.max(0, -higher) * 0.3;
     // 너무 높이 올라간 발판은 내려올 때까지 기다림
-    if (higher > 1.45 && !offEdge) return [0, 0, false];
-    if ((near || offEdge) && edge < 4.2 && (!w.c.vanish || w.c.on)) {
+    if (higher > 1.55 || (higher > 1.4 && !offEdge)) return [0, 0, false];
+    // 움직이는 발판이 멀리 가 있으면 가까워질 때까지 끝에서 기다림
+    const hm = c => c.move && (c.move.rad || c.move.ang);
+    const padGap = Math.hypot(w.c.x - g.x, w.c.z - g.z) - g.r - w.c.r;
+    if ((hm(w.c) || hm(g)) && g.pad && w.c.gapPrev != null && padGap > w.c.gapPrev + 0.35) return [0, 0, false];
+    const toward = b.vx * dx + b.vz * dz, atEdge = Math.hypot(b.x - g.x, b.z - g.z) > g.r - 0.12;
+    if ((near || offEdge) && (toward > RUN * 0.6 || atEdge || near && edge < 1.0) && edge < 4.2 && (!w.c.vanish || w.c.on)) {
       if (r.think <= 0) {
         r.think = 0.05 + Math.random() * 0.15;
         // 실수: 가끔 너무 일찍/옆으로 뜀
@@ -622,12 +718,30 @@ function readMove() {
 }
 
 // ---------- 한 프레임 ----------
+function stepAll() {
+  worldT += STEP;
+        updateWorld(worldT, STEP);
+        const [mx, mz] = state === 'play' ? readMove() : [0, 0];
+        const jp = jumpPressT >= 0; jumpPressT = -1;
+        if (window.__autoMe && !me.finish) { me.wps = me.wps || buildWaypoints(); me.speed = 1; me.boost = 1; me.bad = 0; const [ax, az, aj] = botThink(me, STEP); me.auto = true; updateRunner(me, ax, az, aj, true, STEP); }
+        else updateRunner(me, mx, mz, jp && state === 'play', jumpHeld, STEP);
+        // 봇: 뒤처지면 살짝 빨라지고, 너무 앞서면 느려짐
+        for (const bot of bots) {
+          const gap = me.b.y - bot.b.y;
+          bot.boost = gap > 6 ? 1.12 : gap > 2 ? 1.05 : gap < -15 ? 0.55 : gap < -8 ? 0.7 : gap < -3 ? 0.88 : 1;
+          const [bx, bz, bj] = bot.finish ? [0, 0, false] : botThink(bot, STEP);
+          updateRunner(bot, bx, bz, bj, true, STEP);
+        }
+}
+let worldT = 0;
+
 const STEP = 1 / 120;
 let acc = 0;
 function updateRunner(r, mx, mz, jumpNow, jumpHold, dt) {
   const b = r.b;
   if (r.finish) { mx = mz = 0; jumpNow = false; }
-  const sp = r.isBot ? RUN * r.speed * r.boost : RUN;
+  // 컴퓨터 친구의 느림은 층 바닥을 걸을 때와 발판 위에서 머뭇거리는 시간으로만 냄 (점프 거리는 똑같이)
+  const sp = r.isBot && b.ground && !b.ground.pad ? RUN * Math.min(1, r.speed * r.boost) : RUN;
   if (b.ground) r.coy = COYOTE; else r.coy -= dt;
   if (jumpNow) r.buf = BUFFER; else r.buf -= dt;
   if (r.buf > 0 && r.coy > 0 && b.vy <= 0.5) {
@@ -648,21 +762,25 @@ function updateRunner(r, mx, mz, jumpNow, jumpHold, dt) {
   if (b.ground && b.ground.floor > r.check) {
     r.check = b.ground.floor;
     if (r.check === NF) finish(r);
-    else if (!r.isBot) { sfx('check'); say(r.check + 1 + '층! 깃발 저장', 1.6); }
+    else if (!r.isBot) {
+      sfx('check'); say(r.check + 1 + '층! 깃발 저장', 1.6);
+      if (r.check > (S.topFloor || 0)) S.topFloor = r.check;
+      save(); saveRun();
+    }
   }
   // 떨어지면 마지막 층에서 다시
-  const cy = FLOOR_Y[r.check];
+  const cy = FLOOR_Y[Math.min(r.check, NF)];
   if (r.check > 0 && b.y < cy - 5) respawn(r);
   if (b.y < -10) respawn(r);
 }
-function respawn(r) {
+function respawn(r, quiet) {
   const a = spiralStart(r.check) + (r.check === 0 ? SLOT[r.idx][0] : (r.idx - 5) * 0.09), rr = r.check === 0 ? SLOT[r.idx][1] : 4.4;
   Object.assign(r.b, { x: Math.cos(a) * rr, z: Math.sin(a) * rr, y: FLOOR_Y[r.check] + 0.5, vx: 0, vy: 0, vz: 0, ground: null });
   if (r.isBot || r.auto) { // 그 층의 웨이포인트부터 다시
     const fc = r.check === 0 ? cols.find(c => c.ground) : cols.find(c => c.floor === r.check);
     let i = r.wps.findIndex(w => w.c === fc && !w.land); r.wp = Math.max(0, i);
   }
-  if (!r.isBot) { sfx('fall'); say('앗! 다시 해 봐요', 1.2); }
+  if (!r.isBot && !quiet) { sfx('fall'); say('앗! 다시 해 봐요', 1.2); }
 }
 const results = [];
 function finish(r) {
@@ -672,23 +790,22 @@ function finish(r) {
     sfx('goal'); say('꼭대기 도착!', 2);
     const win = results[0].me;
     S.clears++; if (win) S.wins++;
-    S.gems += runGems; banked = true;
+    clearRun();
     const newBest = !S.best || r.finish < S.best; if (newBest) S.best = r.finish;
     save();
     state = 'done'; doneT = 2.2; doneBest = newBest;
   } else if (!me.finish && results.length === 1) say(r.name + ' 먼저 도착!', 1.8);
 }
-let doneT = 0, doneBest = false, banked = false;
-// 끝까지 못 가고 그만둬도 모은 보석은 챙겨 줌
-function bankGems() { if (!banked && runGems > 0) { S.gems += runGems; save(); } banked = true; }
+let doneT = 0, doneBest = false;
+const fmtT = t => t >= 60 ? Math.floor(t / 60) + '분 ' + Math.floor(t % 60) + '초' : t.toFixed(1) + '초';
 function showEnd() {
   document.body.classList.remove('playing');
   const list = results.slice();
   for (const b of bots.filter(b => !b.finish).sort((a, b) => b.b.y - a.b.y)) list.push({ name: b.name, t: 0, pet: b.pet, ui: b.ui, floor: Math.min(NF, b.check + 1) });
   $('eTitle').textContent = list[0].me ? '1등! 꼭대기 도착!' : '꼭대기 도착!';
-  $('eRank').innerHTML = list.map((x, i) => `<div class="${x.me ? 'me' : ''}"><b>${['🥇', '🥈', '🥉'][i] || (i + 1) + '등'}</b><i style="width:14px;height:14px;border-radius:50%;background:${x.ui}"></i>${x.name} <small>${PETS[x.pet].n}</small><em>${x.t ? x.t.toFixed(1) + '초' : x.floor + '층 오르는 중'}</em></div>`).join('');
+  $('eRank').innerHTML = list.map((x, i) => `<div class="${x.me ? 'me' : ''}"><b>${['🥇', '🥈', '🥉'][i] || (i + 1) + '등'}</b><i style="width:14px;height:14px;border-radius:50%;background:${x.ui}"></i>${x.name} <small>${PETS[x.pet].n}</small><em>${x.t ? fmtT(x.t) : x.floor + '층 오르는 중'}</em></div>`).join('');
   $('eGems').textContent = '💎 보석 +' + runGems + ' (모두 ' + S.gems + '개)';
-  $('eBest').textContent = (doneBest ? '새 최고 기록! ' : '') + '최고 기록 ' + S.best.toFixed(1) + '초 · 1등 ' + S.wins + '번';
+  $('eBest').textContent = (doneBest ? '새 최고 기록! ' : '') + '최고 기록 ' + fmtT(S.best) + ' · 1등 ' + S.wins + '번';
   $('ovEnd').classList.add('on');
 }
 
@@ -700,13 +817,13 @@ function progress(r) { // 0~1 높이
 }
 function makeDots() {
   const bar = $('bar'); bar.querySelectorAll('b,i').forEach(e => e.remove());
-  for (let f = 1; f < NF; f++) { const i = document.createElement('i'); i.style.top = (100 - f / NF * 100) + '%'; bar.append(i); }
+  for (let f = 10; f < NF; f += 10) { const i = document.createElement('i'); i.style.top = (100 - f / NF * 100) + '%'; bar.append(i); }
   for (const r of [...bots].reverse().concat(me)) { const d = document.createElement('b'); d.style.background = r.ui; if (r === me) d.className = 'me'; bar.append(d); r.dot = d; }
 }
 function updateHud() {
   if (!me) return;
   $('hFloor').textContent = Math.min(NF, me.check + 1) + '층 / ' + NF + '층';
-  $('hTime').textContent = runT.toFixed(1) + '초';
+  $('hTime').textContent = fmtT(runT);
   $('hGem').textContent = '💎 ' + runGems;
   for (const r of all) r.dot.style.top = (100 - progress(r) * 100) + '%';
 }
@@ -725,7 +842,9 @@ function updateCamera(dt) {
   const cp = Math.cos(camPitch);
   v2.set(Math.sin(camYaw) * cp, Math.sin(camPitch), Math.cos(camYaw) * cp);
   ray.set(v1, v2); ray.far = camDist;
-  const hit = ray.intersectObjects(solids, false)[0];
+  const cb = bucket(b.y + 1.5), near = [];
+  for (let k = Math.max(0, cb - 1); k <= Math.min(NF, cb + 1); k++) near.push(...solidsBy[k]);
+  const hit = ray.intersectObjects(near, false)[0];
   const want = hit ? Math.max(1.2, hit.distance - 0.35) : camDist;
   camCur = want < camCur ? want : camCur + (want - camCur) * Math.min(1, dt * 3);
   camera.position.copy(v1).addScaledVector(v2, camCur);
@@ -757,28 +876,17 @@ function frame(now) {
     if (state === 'play' || state === 'done') {
       if (state === 'play' && !me.finish) runT += dt;
       acc += dt;
-      while (acc >= STEP) {
-        acc -= STEP;
-        updateWorld(T, STEP);
-        const [mx, mz] = state === 'play' ? readMove() : [0, 0];
-        const jp = jumpPressT >= 0; jumpPressT = -1;
-        if (window.__autoMe && !me.finish) { me.wps = me.wps || buildWaypoints(); me.speed = 1; me.boost = 1; me.bad = 0; const [ax, az, aj] = botThink(me, STEP); me.auto = true; updateRunner(me, ax, az, aj, true, STEP); }
-        else updateRunner(me, mx, mz, jp && state === 'play', jumpHeld, STEP);
-        // 봇: 뒤처지면 살짝 빨라지고, 너무 앞서면 느려짐
-        for (const bot of bots) {
-          const gap = me.b.y - bot.b.y;
-          bot.boost = gap > 6 ? 1.12 : gap > 2 ? 1.05 : gap < -15 ? 0.55 : gap < -8 ? 0.7 : gap < -3 ? 0.88 : 1;
-          const [bx, bz, bj] = bot.finish ? [0, 0, false] : botThink(bot, STEP);
-          updateRunner(bot, bx, bz, bj, true, STEP);
-        }
-      }
+      while (acc >= STEP) { acc -= STEP; stepAll(); }
+      if (state === 'play') { runSaveT += dt; if (runSaveT > 4) { runSaveT = 0; saveRun(); } }
       if (state === 'done') { doneT -= dt; if (doneT <= 0) { state = 'end'; showEnd(); } }
-    } else updateWorld(T, 0);
+    } else updateWorld(worldT, 0);
+    showNear(me.b.y); skyAt(me.b.y);
     for (const r of all) drawRunner(r); updateCamera(dt); updateHud();
   } else if (state === 'title' || state === 'end') {
-    updateWorld(T, dt);
+    worldT += dt; updateWorld(worldT, dt);
     const a = T * 0.12, h = 8 + (0.5 - 0.5 * Math.cos(T * 0.06)) * 90;
     camera.position.set(Math.cos(a) * 30, h + 6, Math.sin(a) * 30); camera.lookAt(0, h, 0);
+    showNear(h); skyAt(h);
     for (const r of all) drawRunner(r);
   }
   if (wardOpen) { wardRot += dt * 1.2; snap(S.pet, S.wear, $('wPrev'), wardRot); }
@@ -796,22 +904,34 @@ addEventListener('resize', resize);
 function pause() { if (state !== 'play' && state !== 'count') return; pausedFrom = state; state = 'pause'; $('ovPause').classList.add('on'); }
 let pausedFrom = 'play';
 function resume() { if (state !== 'pause') return; state = pausedFrom; $('ovPause').classList.remove('on'); last = performance.now(); }
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+// 화면이 꺼지거나 앱이 닫힐 때 바로 저장
+document.addEventListener('visibilitychange', () => { if (document.hidden) { saveRun(); save(); pause(); } });
+addEventListener('pagehide', () => { saveRun(); save(); });
 function goHome() {
-  bankGems();
+  saveRun();
   state = 'title'; document.body.classList.remove('playing');
   for (const o of ['ovEnd', 'ovPause']) $(o).classList.remove('on');
   $('ovTitle').classList.add('on'); showBest();
 }
 function showBest() {
   $('bWard').innerHTML = '👕 옷장 <small>💎 ' + S.gems + '</small>';
-  let t = S.best ? `최고 기록 ${S.best.toFixed(1)}초 · 1등 ${S.wins}번` : (S.wins ? `1등 ${S.wins}번` : '');
-  if (S.note) t = '탑이 10층으로 높아져서 최고 기록은 새로 재요. ' + t;
+  const parts = [];
+  if (S.topFloor) parts.push(`가장 높이 ${Math.min(NF, S.topFloor + 1)}층`);
+  if (S.best) parts.push(`최고 기록 ${fmtT(S.best)}`);
+  if (S.wins) parts.push(`1등 ${S.wins}번`);
+  let t = parts.join(' · ');
+  if (S.note) t = '탑이 100층으로 높아져서 최고 기록은 새로 재요. ' + t;
   $('tBest').textContent = t;
+  const R = loadRun();
+  $('bCont').style.display = R ? '' : 'none';
+  if (R) $('bCont').textContent = `▶ 이어하기 · ${R.check + 1}층부터`;
+  $('bStart').textContent = R ? '새로 시작' : '출발!';
+  $('bStart').className = R ? 'sub' : 'big';
 }
 function sndLabel() { $('bSnd').textContent = S.snd ? '소리 켜짐' : '소리 꺼짐'; }
 
-$('bStart').onclick = () => { if (S.note) { S.note = 0; save(); } sfx('check'); results.length = 0; startGame(); };
+$('bStart').onclick = () => { if (S.note) { S.note = 0; save(); } sfx('check'); startGame(); };
+$('bCont').onclick = () => { if (S.note) { S.note = 0; save(); } sfx('check'); startGame(true); };
 $('bAgain').onclick = () => { results.length = 0; startGame(); };
 $('bRetry').onclick = () => { results.length = 0; startGame(); };
 $('bHome').onclick = goHome; $('bHome2').onclick = goHome;
@@ -872,7 +992,7 @@ $('bWard').onclick = openWard; $('bWardOk').onclick = closeWard;
 prevSetup();
 buildWorld(); resize(); buildPicker(); showBest(); sndLabel();
 requestAnimationFrame(frame);
-window.__tower = { get me() { return me; }, get bots() { return bots; }, get state() { return state; }, cols, PADS, GAME_VER, setCam(y, p) { camYaw = y; camPitch = p; } };
+window.__tower = { get me() { return me; }, get bots() { return bots; }, get state() { return state; }, cols, PADS, GAME_VER, setCam(y, p) { camYaw = y; camPitch = p; }, sim(sec) { for (let i = 0; i < sec * 120 && state === 'play' && !me.finish; i++) { stepAll(); runT += STEP; } return [me.check, me.b.y]; }, tp(f) { me.wps = me.wps || buildWaypoints(); me.auto = true; me.check = f; respawn(me, true); }, tpAll(f) { me.wps = me.wps || buildWaypoints(); me.auto = true; for (const r of all) { r.check = f; respawn(r, true); } }, saveRun, FLOOR_A };
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
