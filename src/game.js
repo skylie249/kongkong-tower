@@ -6,7 +6,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-const GAME_VER = '1.3';
+const GAME_VER = '1.4';
 const SAVE_KEY = 'kongTower.save', SAVE_V = 4;
 
 // ---------- 저장 (버전 관리) ----------
@@ -914,6 +914,7 @@ function goHome() {
   $('ovTitle').classList.add('on'); showBest();
 }
 function showBest() {
+  $('tVer').textContent = 'v' + GAME_VER;
   $('bWard').innerHTML = '👕 옷장 <small>💎 ' + S.gems + '</small>';
   const parts = [];
   if (S.topFloor) parts.push(`가장 높이 ${Math.min(NF, S.topFloor + 1)}층`);
@@ -996,4 +997,8 @@ window.__tower = { get me() { return me; }, get bots() { return bots; }, get sta
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  // 새 버전이 받아지면 처음 화면에 있을 때 바로 새로고침 (게임 중이면 다음에 처음 화면으로 갈 때)
+  let swNew = false; const hadSW = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadSW) return; swNew = true; if (state === 'title') location.reload(); });
+  setInterval(() => { if (swNew && state === 'title' && !wardOpen) location.reload(); }, 2000);
 }
